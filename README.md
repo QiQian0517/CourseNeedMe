@@ -6,11 +6,14 @@
 
 ## 安装与使用
 
-| 系统 | 文件 | 使用方法 |
+| 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | `.exe` | 运行安装程序 |
-| Linux x64 | `.AppImage` | 赋予执行权限后运行 |
-| macOS | `.dmg` | Apple 芯片选 arm64，Intel 选 x64，拖入应用程序目录 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/CourseNeedMe-1.0.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/CourseNeedMe-1.0.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/CourseNeedMe-1.0.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/CourseNeedMe-1.0.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v1.0.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
