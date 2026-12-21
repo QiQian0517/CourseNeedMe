@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
+import { webAddress } from '@shared/address'
+
+function submitSearch(event: SubmitEvent): void {
+  const url = webAddress(query.value)
+  if (!url) return
+  event.preventDefault()
+  window.location.assign(url)
+}
+
 const ENGINE_ACTION = 'https://www.bing.com/search'
 
 interface Site {
@@ -43,11 +52,12 @@ const date = computed(() => now.value.toLocaleDateString('zh-CN', { month: 'long
 <template>
   <main class="newtab">
     <section class="hero">
+      <img class="brand" src="/CourseNeedMe.svg" alt="CourseNeedMe" width="68" height="68" />
       <p class="date">{{ date }}</p>
       <h1 class="clock">{{ clock }}</h1>
-      <form class="search" :action="ENGINE_ACTION" method="get">
+      <form class="search" :action="ENGINE_ACTION" method="get" @submit="submitSearch">
         <i class="fa-solid fa-magnifying-glass"></i>
-        <input v-model="query" name="q" placeholder="搜索网页" autocomplete="off" autofocus />
+        <input v-model="query" name="q" placeholder="搜索网页或输入网址" autocomplete="off" autofocus />
       </form>
     </section>
 
@@ -119,6 +129,12 @@ body {
   flex-direction: column;
   align-items: center;
   text-align: center;
+}
+
+.brand {
+  width: clamp(44px, 8vh, 76px);
+  height: auto;
+  margin-bottom: 14px;
 }
 
 .date {

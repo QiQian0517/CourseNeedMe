@@ -1,11 +1,25 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { formatBytes } from '@shared/media'
 import type { SearchEngine, TranscribeModelId } from '@shared/types'
 import SideHeader from './SideHeader.vue'
 import { decoderInstall, errorMessage, store, toast, updateSettings } from '../../store'
 
 const api = window.api
+const sites = ref<Array<{ id: number; origin: string; username: string }>>([])
+const removing = ref<number | null>(null)
+async function refreshSites(): Promise<void> {
+  try { sites.value = await api.invoke('password.list') }
+  catch { toast('error', '无法读取密码列表') }
+}
+async function forget(id: number): Promise<void> {
+  try {
+    await api.invoke('password.remove', id)
+    removing.value = null
+  } catch { toast('error', '删除失败') }
+}
+onUnmounted(api.on('password-changed', refreshSites))
+void refreshSites()
 const selected = computed(() => store.transcribe.models.find(m => m.id === store.transcribe.selectedModel))
 
 async function installDecoder(): Promise<void> {
@@ -22,9 +36,13 @@ async function installDecoder(): Promise<void> {
   }
 }
 
-async function modelAction(action: 'settings.downloadModel' | 'settings.pauseModel' | 'transcribe.selectModel', id: TranscribeModelId): Promise<void> {
+const pendingDelete = ref<TranscribeModelId | null>(null)
+
+async function modelAction(action: 'settings.deleteModel' | 'settings.downloadModel' | 'settings.pauseModel' | 'transcribe.selectModel', id: TranscribeModelId): Promise<void> {
   try {
+    pendingDelete.value = null
     await api.invoke(action, id)
+    if (action === 'settings.deleteModel') toast('success', '模型已删除')
   } catch (err) {
     toast('error', errorMessage(err))
   }
@@ -100,9 +118,9 @@ async function autoDetectFfmpeg(): Promise<void> {
 
     <div v-if="settings" class="content">
       <section class="group">
-        <div class="setup" :class="{ ready: selected?.ready && store.transcribe.canDecode }" aria-live="polite">
-          <strong>{{ selected?.ready && store.transcribe.canDecode ? '可以开始转写' : '转写前请先完成以下准备' }}</strong>
-          <p>{{ store.transcribe.decoder ? '✓ ' + store.transcribe.decoder : '① 缺少 FFmpeg，无法读取音视频' }}</p>
+        <h3>转写模型</h3>
+        <div v-if="selected?.ready && !store.transcribe.canDecode" class="setup" aria-live="polite">
+          <strong v-if="!store.transcribe.decoder">缺少 FFmpeg，无法读取音视频</strong>
           <template v-if="!store.transcribe.decoder">
             <p v-if="decoderInstall.error" role="alert">{{ decoderInstall.error }}</p>
             <div class="row">
@@ -118,9 +136,7 @@ async function autoDetectFfmpeg(): Promise<void> {
             <p>未找到内置解码器，可从 GitHub 下载备用版本。</p>
           </template>
           <p v-else-if="!store.transcribe.canDecode" role="alert">识别引擎加载失败，请重新安装应用。</p>
-          <p>{{ selected?.ready ? '✓ ' + selected.label + ' 已就绪' : '② 在下方下载或选用一款模型' }}</p>
         </div>
-        <h3>转写模型</h3>
         <p class="tip">只需下载你要用的一款。模型保存在本机，转写时无需联网。</p>
         <div v-for="model in store.transcribe.models" :key="model.id" class="model" :data-model="model.id">
           <div class="row">
@@ -142,6 +158,13 @@ async function autoDetectFfmpeg(): Promise<void> {
             <button v-else class="btn" @click="modelAction('settings.downloadModel', model.id)">
               <i class="fa-solid fa-download"></i>{{ model.error ? '重试' : model.received ? '继续' : '下载' }}
             </button>
+            <button v-if="model.ready && !model.downloading && pendingDelete !== model.id" class="btn btn-danger delete-model"
+              :aria-label="'删除 ' + model.label" @click="pendingDelete = model.id">删除</button>
+          </div>
+          <div v-if="model.ready && pendingDelete === model.id" class="row" role="group" aria-label="确认删除模型">
+            <span class="tip">删除 {{ model.label }}？已生成的转写记录会保留。</span>
+            <button class="btn cancel-delete" @click="pendingDelete = null">取消</button>
+            <button class="btn btn-danger confirm-delete" @click="modelAction('settings.deleteModel', model.id)">确认删除</button>
           </div>
           <div v-if="!model.ready && (model.downloading || model.received)" class="meter">
             <progress :value="model.received" :max="model.sizeBytes" :aria-label="model.label"></progress>
@@ -230,12 +253,41 @@ async function autoDetectFfmpeg(): Promise<void> {
         </label>
       </section>
 
-      <p class="about">CourseNeedMe {{ store.appVersion }} · Electron + Vue 3 + Font Awesome</p>
+      <section class="group passwords">
+        <label class="password-setting">
+          <strong>密码管理</strong>
+          <input type="checkbox" role="switch" class="password-toggle" aria-label="密码管理"
+            :checked="settings.passwordManagerEnabled"
+            @change="updateSettings({ passwordManagerEnabled: ($event.target as HTMLInputElement).checked })" />
+        </label>
+        <p>{{ settings.passwordManagerEnabled
+          ? '已开启。点击登录框，在 CourseNeedMe 面板中输入一次或选择账号。登录后确认保存，无痕页不启用。'
+          : '已关闭。点击登录框可重新开启，已保存的账号会保留。' }}</p>
+        <h3>已保存的密码</h3>
+        <p v-if="!sites.length">尚未保存密码</p>
+        <div v-for="site in sites" :key="site.id" class="row">
+          <span style="overflow-wrap:anywhere">{{ site.origin }}<br /><bdi>{{ site.username }}</bdi></span>
+          <template v-if="removing === site.id">
+            <button class="btn" @click="removing = null">取消</button>
+            <button class="btn forget" @click="forget(site.id)">确认删除</button>
+          </template>
+          <button v-else class="btn remove-login" @click="removing = site.id">删除</button>
+        </div>
+      </section>
+
+      <p class="about"><img src="/CourseNeedMe.svg" alt="" width="28" height="28" />CourseNeedMe {{ store.appVersion }} · Electron + Vue 3 + Font Awesome</p>
     </div>
   </section>
 </template>
 
 <style scoped>
+.password-setting { display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+.password-toggle { appearance: none; width: 36px; height: 21px; padding: 3px; background: var(--text-3); border: 0; border-radius: 20px; cursor: pointer; }
+.password-toggle::before { content: ''; display: block; width: 15px; height: 15px; border-radius: 50%; background: white; transition: transform .15s; }
+.password-toggle:checked { background: var(--accent); }
+.password-toggle:checked::before { transform: translateX(15px); }
+.password-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.passwords p { font-size: 12px; line-height: 1.6; color: var(--text-2); margin: 8px 0 14px; }
 .setup {
   background: var(--warning-soft);
   border: 1px solid var(--warning);
@@ -245,7 +297,6 @@ async function autoDetectFfmpeg(): Promise<void> {
   line-height: 1.55;
   font-size: 13px;
 }
-.setup.ready { background: var(--success-soft); border-color: var(--success); }
 .setup strong { font-size: 15px; }
 .setup p { margin: 6px 0 0; overflow-wrap: anywhere; }
 .setup [role="alert"], .model .failure { color: var(--text); font-weight: 700; }
@@ -441,6 +492,8 @@ label.row {
 .switch.on i::before {
   transform: translateX(16px);
 }
+
+.about img { display: block; margin: 0 auto 6px; }
 
 .about {
   margin: 10px 0 0;

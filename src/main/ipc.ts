@@ -1,3 +1,5 @@
+import { nativeMode, openNative } from './nativeBrowser'
+import { Passwords } from './passwords'
 import { installDecoder } from './downloads/decoder'
 import { checkUpdate } from './update'
 import { app, net, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
@@ -58,8 +60,24 @@ export function registerIpc(deps: IpcDeps): void {
     return parent && !parent.isDestroyed() ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options)
   }
 
+  const passwords = new Passwords(browser, settings, deps.broadcastSettings)
   const invokeHandlers: InvokeHandlers = {
+    'password.prepare': (_event, origin, username, password) => passwords.save(origin, username, password, true),
+    'browser.nativeMode': () => nativeMode(),
+    'browser.openNative': (_event, id, origin) => openNative(browser, id, origin),
+    'password.confirm': (_event, id) => passwords.confirm(id),
+    'password.dismiss': (_event, id) => passwords.dismiss(id),
+    'password.site': () => passwords.site(),
+    'password.list': () => passwords.list(),
+    'password.remove': (_event, id) => passwords.remove(id),
+    'password.save': (_event, origin, username, password) => passwords.save(origin, username, password),
     'app.checkUpdate': () => checkUpdate(app.getVersion(), net.fetch.bind(net)),
+    'history.suggest': (_event, query) => {
+      if (!browser.activeTab || browser.activeTab.incognito || typeof query !== 'string') return []
+      return browser.history.suggest(query)
+    },
+    'history.list': () => browser.history.list(),
+    'history.clear': (_event, ids) => browser.clearHistory(ids),
     'app.snapshot': () => ({
       tabs: browser.tabsState(),
       videos: browser.videosState(activeWcId()),
@@ -81,7 +99,7 @@ export function registerIpc(deps: IpcDeps): void {
       const wcId = activeWcId()
       const entry = typeof videoId === 'string' ? registry.get(wcId, videoId) : undefined
       if (!entry) throw new Error('该视频已不在当前页面中，请刷新列表后重试')
-      return downloads.add(registry.toItem(entry), browser.urlOf(wcId), options ?? {})
+      return downloads.add(registry.toItem(entry), browser.urlOf(wcId), options ?? {}, browser.privateHttpFor(wcId))
     },
 
     'downloads.control': (_event, action, id) => {
@@ -101,7 +119,9 @@ export function registerIpc(deps: IpcDeps): void {
     },
 
     'settings.update': async (_event, patch) => {
+      const wasEnabled = settings.get().passwordManagerEnabled
       const next = settings.update(patch as Record<string, unknown>)
+      if (next.passwordManagerEnabled !== wasEnabled) passwords.reset()
       deps.broadcastSettings()
       // ffmpeg 路径变了就重新探测，探测结果通过 ffmpeg 事件推送，这里不阻塞设置的返回。
       if (patch && typeof patch === 'object' && 'ffmpegPath' in patch) {
@@ -155,7 +175,7 @@ export function registerIpc(deps: IpcDeps): void {
       const wcId = activeWcId()
       const entry = typeof videoId === 'string' ? registry.get(wcId, videoId) : undefined
       if (!entry) throw new Error('该视频已不在当前页面中，请刷新列表后重试')
-      return deps.transcribe.startVideo(registry.toItem(entry), browser.urlOf(wcId))
+      return deps.transcribe.startVideo(registry.toItem(entry), browser.urlOf(wcId), browser.privateHttpFor(wcId))
     },
 
     'transcribe.startFile': (_event, path) => deps.transcribe.startFile(String(path)),
@@ -182,6 +202,7 @@ export function registerIpc(deps: IpcDeps): void {
     'transcribe.clearFinished': () => deps.transcribe.clearFinished(),
     'settings.downloadModel': (_event, id) => deps.transcribe.downloadModel(id),
     'settings.pauseModel': (_event, id) => deps.transcribe.pauseModel(id),
+    'settings.deleteModel': (_event, id) => deps.transcribe.deleteModel(id),
     'settings.downloadDecoder': async () => {
       await installDecoder((status) => browser.send('decoderProgress', status))
       await deps.refreshFfmpeg(settings.get().ffmpegPath)
@@ -207,7 +228,11 @@ export function registerIpc(deps: IpcDeps): void {
   }
 
   const sendHandlers: SendHandlers = {
-    'tabs.create': (url) => void browser.newTab(typeof url === 'string' && url ? url : undefined),
+    'tabs.private': () => void browser.newTab(undefined, { incognito: true }),
+    'tabs.create': (url) => {
+      if (typeof url === 'string' && url) browser.newTab(url, { incognito: browser.activeTab?.incognito })
+      else browser.newTab()
+    },
     'tabs.close': (id) => browser.closeTab(Number(id)),
     'tabs.activate': (id) => browser.activateTab(Number(id)),
     'nav.go': (input) => browser.navigate(String(input ?? '')),
@@ -231,7 +256,7 @@ export function registerIpc(deps: IpcDeps): void {
   }
 
   ipcMain.handle(IPC.invoke, async (event, method: string, ...args: unknown[]) => {
-    if (event.sender !== shellWc()) throw new Error('不允许的调用来源')
+    if (event.sender !== shellWc() || event.senderFrame !== event.sender.mainFrame) throw new Error('不允许的调用来源')
     const handler = (invokeHandlers as Record<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>)[method]
     if (typeof handler !== 'function') throw new Error(`未知的调用：${String(method)}`)
     try {

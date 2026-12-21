@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, dialog, Menu, session, type Session } from 'electron'
 import { join } from 'node:path'
 import type { FfmpegInfo, ToastLevel } from '../shared/types'
+import { configureDirectHosts } from './directHosts'
 import { Browser } from './browser'
 import { decoderInfo, describeDecoder, detectFfmpeg, locateDecoder } from './downloads/ffmpeg'
 import { DownloadManager } from './downloads/manager'
@@ -21,6 +23,7 @@ let quitting = false
 
 // 沿用旧版数据目录，升级后保留已下载的模型、设置和历史。
 app.setPath('userData', join(app.getPath('appData'), 'videodownloader'))
+const directHosts = configureDirectHosts(app.getPath('userData'))
 // 冒烟测试使用独立的用户数据目录，不触碰真实的设置与浏览数据。
 if (process.env.VD_SMOKE_USERDATA) app.setPath('userData', process.env.VD_SMOKE_USERDATA)
 log.init(join(app.getPath('userData'), 'logs'))
@@ -93,14 +96,31 @@ if (!app.requestSingleInstanceLock()) {
     downloads = downloadManager
 
     const registry = new VideoRegistry({
-      http: () => http,
+      http: (wcId) => browser?.privateHttpFor(wcId) ?? http,
       pageTitle: (wcId) => browser?.pageTitle(wcId) ?? '',
       pageUrl: (wcId) => browser?.urlOf(wcId) ?? '',
       captureThumb: (wcId, entry) => browser?.captureThumb(wcId, entry) ?? Promise.resolve(null),
       onChange: (wcId) => browser?.onVideosChanged(wcId)
     })
 
-    browser = new Browser(browserSession, { settings, registry, downloads: downloadManager, notify })
+    function wireSession(ses: Session): void {
+      installNetworkSniffer(ses, registry)
+      installPermissionHandler(ses)
+      ses.on('will-download', (_event, item, wc) => {
+        downloadManager.attachBrowserItem(item, wc && !wc.isDestroyed() ? wc.getURL() : '', !ses.isPersistent())
+      })
+    }
+
+    browser = new Browser(browserSession, {
+      settings, registry, downloads: downloadManager, notify,
+      createPrivate: () => {
+        const partition = 'private-' + randomUUID()
+        const ses = session.fromPartition(partition, { cache: false })
+        ses.setUserAgent(browserSession.getUserAgent())
+        wireSession(ses)
+        return { session: ses, http: new HttpService(ses, partition + '-media') }
+      }
+    })
 
     // 转写：在本机把视频里的语音识别成文字。模型在设置中按需下载；冒烟测试用已经准备好的模型目录。
     const transcribeManager = new TranscribeManager({
@@ -126,18 +146,20 @@ if (!app.requestSingleInstanceLock()) {
       refreshFfmpeg,
       broadcastSettings: () => browser?.send('settings', publicSettings())
     })
-    installNetworkSniffer(browserSession, registry)
-    installPermissionHandler(browserSession)
-
-    // 网页自己发起的下载（点击下载链接、另存为等）不弹系统对话框，统一进入下载任务列表。
-    browserSession.on('will-download', (_event, item, wc) => {
-      downloadManager.attachBrowserItem(item, wc && !wc.isDestroyed() ? wc.getURL() : '')
-    })
+    wireSession(browserSession)
 
     browser.createWindow()
     browser.newTab()
+    if (directHosts.length) {
+      void Promise.all(directHosts.map(host => browserSession.resolveProxy('https://' + host + '/')))
+        .then(routes => log.info('network', `直连规则生效 ${routes.filter(r => r === 'DIRECT').length}/${routes.length}`))
+        .catch(() => log.warn('network', '无法核对直连规则'))
+    }
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) browser?.createWindow()
+      if (BrowserWindow.getAllWindows().length === 0) {
+        browser?.createWindow()
+        browser?.newTab()
+      }
     })
 
     await downloadManager.sweep()

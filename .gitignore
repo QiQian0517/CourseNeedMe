@@ -28,3 +28,7 @@ Thumbs.db
 tests/artifacts/
 tests/fixtures/
 /decoder/
+/native/windows/bin/
+/native/windows/obj/
+passwords.sqlite*
+history.sqlite*

@@ -36,6 +36,7 @@ export const TEMP_DIR_NAME = '.vdl-tmp'
 export type DownloadAction = 'pause' | 'resume' | 'cancel' | 'remove' | 'retry'
 
 interface Job {
+  privateHttp?: HttpService
   id: number
   videoId: string | null
   url: string
@@ -125,7 +126,7 @@ export class DownloadManager {
 
   /* --------------------------------- 添加任务 -------------------------------- */
 
-  add(item: VideoItem, pageUrl: string, opts: DownloadOptions = {}): DownloadTask {
+  add(item: VideoItem, pageUrl: string, opts: DownloadOptions = {}, privateHttp?: HttpService): DownloadTask {
     if (this.shuttingDown) throw new Error('应用正在退出，无法开始新的下载')
     if (item.drm) throw new Error('该视频受 DRM 保护，无法下载')
     // 同一视频已在队列或下载中时不重复添加。
@@ -141,6 +142,7 @@ export class DownloadManager {
       base,
       thumb: item.thumb
     })
+    job.privateHttp = privateHttp
     job.qualityId = opts.qualityId ?? null
     job.fileName = `${base}.${provisionalExt(item)}`
     this.jobs.unshift(job)
@@ -149,7 +151,7 @@ export class DownloadManager {
   }
 
   /** 接管网页自己触发的下载（点击下载链接、另存为等）。 */
-  attachBrowserItem(item: DownloadItem, pageUrl: string): void {
+  attachBrowserItem(item: DownloadItem, pageUrl: string, incognito = false): void {
     if (this.shuttingDown) {
       item.cancel()
       return
@@ -174,7 +176,7 @@ export class DownloadManager {
     job.files = [target]
     // Chromium 直接写到最终路径；若用户随后建了同名文件，由它自己加序号。
     item.setSavePath(target)
-    log.info('downloads', `网页触发的下载 #${job.id}：${basename(target)} → ${target}；地址 ${safeUrl(item.getURL())}`)
+    if (!incognito) log.info('downloads', `网页触发的下载 #${job.id}：${basename(target)} → ${target}；地址 ${safeUrl(item.getURL())}`)
     job.item = item
     this.jobs.unshift(job)
     void this.runJob(job)
@@ -279,7 +281,7 @@ export class DownloadManager {
         job.resumable = job.item
           ? canResumeItem(job.item)
           : engine instanceof FileEngine || engine instanceof StreamEngine
-        log.error(
+        if (!job.privateHttp) log.error(
           'downloads',
           `任务 #${job.id}（${job.kind}）失败：${describeError(err)}；地址 ${safeUrl(job.url)}；页面 ${safeUrl(job.pageUrl)}`
         )
@@ -304,11 +306,11 @@ export class DownloadManager {
         return new FileEngine(host, job.url, join(job.state.workDir, 'file.part'), extOf(job.fileName) || 'mp4')
       case 'hls':
         return new StreamEngine(host, job.state, () =>
-          buildHlsPlan(job.url, this.deps.http, job.pageUrl, job.qualityId)
+          buildHlsPlan(job.url, job.privateHttp ?? this.deps.http, job.pageUrl, job.qualityId)
         )
       case 'dash':
         return new StreamEngine(host, job.state, async () =>
-          planDash(await fetchManifest(job.url, this.deps.http, job.pageUrl), job.qualityId)
+          planDash(await fetchManifest(job.url, job.privateHttp ?? this.deps.http, job.pageUrl), job.qualityId)
         )
       case 'web': {
         if (!job.item) throw new Error('下载项已失效，请重新下载')
@@ -320,7 +322,7 @@ export class DownloadManager {
   private makeHost(job: Job): EngineHost {
     const settings = this.deps.settings.get()
     return {
-      http: this.deps.http,
+      http: job.privateHttp ?? this.deps.http,
       referer: job.pageUrl,
       segmentConcurrency: settings.segmentConcurrency,
       ffmpeg: locateFfmpeg(settings.ffmpegPath)?.path ?? null,

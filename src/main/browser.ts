@@ -1,4 +1,6 @@
+import { webAddress } from '../shared/address'
 import {
+  app,
   BrowserWindow,
   WebContentsView,
   dialog,
@@ -14,7 +16,8 @@ import { pathToFileURL } from 'node:url'
 import { IPC } from '../shared/types'
 import type { EventApi, Rect, SearchEngine, SidebarView, TabInfo, TabsState, ToastLevel } from '../shared/types'
 import { PAGE_CHANNEL, type PageCaptureReply, type PageReport } from '../shared/page'
-import { describeError } from './http'
+import { HistoryStore } from './history'
+import { describeError, type HttpService } from './http'
 import { isBlankImage } from './image'
 import { showContextMenu } from './menu'
 import type { SettingsStore } from './settings'
@@ -36,7 +39,13 @@ const SEARCH_ENGINES: Record<SearchEngine, (query: string) => string> = {
   duckduckgo: (q) => `https://duckduckgo.com/?q=${q}`
 }
 
+interface PrivateGroup {
+  session: Session
+  http: HttpService
+}
+
 class Tab {
+  historyId?: number
   url = ''
   title = ''
   isLoading = false
@@ -48,7 +57,8 @@ class Tab {
 
   constructor(
     readonly id: number,
-    readonly view: WebContentsView
+    readonly view: WebContentsView,
+    readonly incognito: boolean
   ) {}
 
   get wc(): WebContents {
@@ -65,6 +75,7 @@ class Tab {
 }
 
 export interface BrowserDeps {
+  createPrivate: () => PrivateGroup
   settings: SettingsStore
   registry: VideoRegistry
   downloads: DownloadManager
@@ -101,13 +112,54 @@ function buildErrorPage(url: string, code: number, description: string): string 
 
 export class Browser {
   private win: BrowserWindow | null = null
+  onPickerNavigation?: () => void
+  onLoginContextChange?: () => void
   private readonly tabs = new Map<number, Tab>()
   /** 标签页的显示顺序 */
   private readonly order: number[] = []
   private activeId: number | null = null
   private nextId = 1
   private slotRect: Rect | null = null
-  private readonly closedStack: string[] = []
+  private closedStack: { url: string; id: number }[] = []
+  private group?: PrivateGroup
+  // 本地并行预览可沿用普通窗口的历史库，自动测试始终使用独立数据。
+  private readonly historyDir = !app.isPackaged && !process.argv.includes('--smoke') && process.env.VD_PREVIEW_SHARED_HISTORY === '1'
+    ? join(app.getPath('appData'), 'videodownloader')
+    : app.getPath('userData')
+  readonly history = new HistoryStore(join(this.historyDir, 'history.sqlite'), () => this.send('history-changed', undefined))
+
+  clearHistory(ids: number[]): void {
+    this.history.clear(ids)
+    const removed = new Set(ids)
+    this.closedStack = this.closedStack.filter(item => !removed.has(item.id))
+    for (const tab of this.tabs.values()) {
+      if (tab.historyId && removed.has(tab.historyId)) tab.historyId = undefined
+    }
+  }
+
+  privateHttpFor(wcId: number | null | undefined): HttpService | undefined {
+    return this.tabByWc(wcId)?.incognito ? this.group?.http : undefined
+  }
+
+  private endPrivate(): void {
+    const group = this.group
+    this.group = undefined
+    if (group) {
+      for (const ses of [group.session, group.http.session]) {
+        void Promise.allSettled([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()])
+      }
+    }
+  }
+
+  private record(tab: Tab, url: string): void {
+    tab.historyId = undefined
+    if (tab.incognito || !this.tabs.has(tab.id) || this.isHomeUrl(url)) return
+    try {
+      tab.historyId = this.history.visit(url, tab.title)
+    } catch {
+      this.deps.notify('error', '浏览记录写入失败，请检查磁盘空间或目录权限')
+    }
+  }
   private readonly pendingCaptures = new Map<string, (reply: PageCaptureReply | null) => void>()
   constructor(
     readonly session: Session,
@@ -125,7 +177,12 @@ export class Browser {
   /* --------------------------------- 窗口与 UI -------------------------------- */
 
   createWindow(): BrowserWindow {
+    const icon = app.isPackaged
+      ? join(__dirname, '../renderer/icon.png')
+      : join(app.getAppPath(), 'src/renderer/public/icon.png')
+    if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(icon)
     const win = new BrowserWindow({
+      icon,
       width: 1480,
       height: 940,
       minWidth: 720,
@@ -147,7 +204,18 @@ export class Browser {
     win.once('ready-to-show', () => win.show())
     win.on('resize', () => this.layout())
     win.on('closed', () => {
+      this.onLoginContextChange?.()
       this.win = null
+      for (const tab of this.tabs.values()) {
+        if (!tab.wc.isDestroyed()) {
+          this.deps.registry.close(tab.wc.id)
+          tab.wc.close()
+        }
+      }
+      this.tabs.clear()
+      this.order.length = 0
+      this.activeId = null
+      this.endPrivate()
     })
     win.on('page-title-updated', (event) => event.preventDefault())
 
@@ -186,6 +254,7 @@ export class Browser {
       canGoBack: tab.canGoBack,
       canGoForward: tab.canGoForward,
       favicon: tab.favicon,
+      incognito: tab.incognito,
       isHome: this.isHomeUrl(tab.url)
     }
   }
@@ -255,11 +324,13 @@ export class Browser {
     return this.isHomeUrl(tab.url) ? '' : tab.title
   }
 
-  newTab(url?: string, opts: { active?: boolean; after?: number } = {}): Tab {
+  newTab(url?: string, opts: { active?: boolean; after?: number; incognito?: boolean } = {}): Tab {
+    const incognito = opts.incognito ?? (opts.after != null && !!this.tabs.get(opts.after)?.incognito)
+    const group = incognito ? (this.group ??= this.deps.createPrivate()) : undefined
     const view = new WebContentsView({
       webPreferences: {
         preload: join(__dirname, '../preload/view.js'),
-        session: this.session,
+        session: group?.session ?? this.session,
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
@@ -271,7 +342,7 @@ export class Browser {
         spellcheck: false
       }
     })
-    const tab = new Tab(this.nextId++, view)
+    const tab = new Tab(this.nextId++, view, incognito)
     this.tabs.set(tab.id, tab)
     const anchor = opts.after != null ? this.order.indexOf(opts.after) : this.order.length - 1
     this.order.splice(anchor + 1, 0, tab.id)
@@ -288,16 +359,18 @@ export class Browser {
     const tab = this.tabs.get(id)
     if (!tab) return
     const index = this.order.indexOf(id)
+    if (this.activeId === id) this.onLoginContextChange?.()
     this.tabs.delete(id)
     this.order.splice(index, 1)
-    if (/^https?:/i.test(tab.url) && !this.isHomeUrl(tab.url)) {
-      this.closedStack.push(tab.url)
+    if (tab.historyId && !tab.incognito) {
+      this.closedStack.push({ url: tab.url, id: tab.historyId })
       if (this.closedStack.length > MAX_CLOSED_TABS) this.closedStack.shift()
     }
     this.deps.registry.close(tab.wc.id)
     this.win?.contentView.removeChildView(tab.view)
     if (!tab.wc.isDestroyed()) tab.wc.close()
 
+    if (tab.incognito && !this.ordered().some(t => t.incognito)) this.endPrivate()
     if (this.activeId === id) {
       this.activeId = null
       const neighbor = this.tabs.get(this.order[index] ?? -1) ?? this.tabs.get(this.order[index - 1] ?? -1)
@@ -312,6 +385,7 @@ export class Browser {
     const tab = this.tabs.get(id)
     if (!tab) return
     const previous = this.activeTab
+    if (previous !== tab) this.onLoginContextChange?.()
     this.activeId = id
     const win = this.win
     if (win && !win.isDestroyed()) {
@@ -329,7 +403,7 @@ export class Browser {
   }
 
   reopenClosed(): void {
-    const url = this.closedStack.pop()
+    const url = this.closedStack.pop()?.url
     if (url) this.newTab(url)
   }
 
@@ -366,12 +440,9 @@ export class Browser {
   resolveInput(raw: string): string {
     const input = raw.trim()
     if (!input) return ''
+    const address = webAddress(input)
+    if (address) return address
     if (/^[a-z][a-z0-9+.-]*:/i.test(input)) return input
-    const looksLikeHost =
-      !/\s/.test(input) &&
-      (/^(localhost|\[[^\]]+\])(:\d+)?([/?#].*)?$/i.test(input) ||
-        /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/i.test(input))
-    if (looksLikeHost) return `https://${input}`
     return SEARCH_ENGINES[this.deps.settings.get().searchEngine](encodeURIComponent(input))
   }
 
@@ -428,19 +499,22 @@ export class Browser {
 
     wc.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument) return
+      if (this.activeTab === tab) this.onPickerNavigation?.()
       // 内置错误页不是用户访问的页面，保留失败前的状态。
       if (tab.failedUrl && details.url.startsWith('data:text/html')) return
       tab.failedUrl = null
       this.deps.registry.reset(wc.id)
+      tab.historyId = undefined
       tab.url = details.url
       this.emitTabs()
       this.emitVideos(wc.id)
     })
 
-    wc.on('did-navigate', (_event, url) => {
+    wc.on('did-navigate', (_event, url, status) => {
       if (tab.failedUrl && url.startsWith('data:text/html')) return
       tab.url = url
       tab.title = this.isHomeUrl(url) ? HOME_TITLE : ''
+      if (status < 400) this.record(tab, url)
       tab.favicon = null
       this.deps.registry.setPage(wc.id, url, tab.title)
       this.emitTabs()
@@ -448,6 +522,7 @@ export class Browser {
 
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!isMainFrame) return
+      if (tab.url !== url) this.record(tab, url)
       tab.url = url
       this.deps.registry.setPage(wc.id, url, tab.title)
       this.emitTabs()
@@ -455,6 +530,10 @@ export class Browser {
 
     wc.on('page-title-updated', (_event, title) => {
       tab.title = this.isHomeUrl(tab.url) ? HOME_TITLE : title || tab.title
+      if (tab.historyId) {
+        try { this.history.rename(tab.historyId, tab.title) }
+        catch { this.deps.notify('error', '浏览记录标题保存失败') }
+      }
       this.deps.registry.setPage(wc.id, tab.url, tab.title)
       this.emitTabs()
     })
@@ -623,7 +702,7 @@ export class Browser {
     try {
       const entry = this.deps.registry.adopt(tab.wc.id, url)
       if (!entry) throw new Error('无法识别该视频地址')
-      this.deps.downloads.add(this.deps.registry.toItem(entry), tab.url)
+      this.deps.downloads.add(this.deps.registry.toItem(entry), tab.url, {}, this.privateHttpFor(tab.wc.id))
     } catch (err) {
       this.deps.notify('error', describeError(err))
     }
@@ -690,6 +769,7 @@ export class Browser {
         return true
       }
       if (key === 'd' && isShell) {
+        this.win?.webContents.focus()
         this.send('focus-address', undefined)
         return true
       }
@@ -757,11 +837,16 @@ export class Browser {
         return true
       }
       if (key === 'l') {
+        this.win?.webContents.focus()
         this.send('focus-address', undefined)
         return true
       }
       if (key === 'r') {
         this.reload(false)
+        return true
+      }
+      if (key === 'h') {
+        this.send('show-view', 'history')
         return true
       }
       if (key === 'j') {
@@ -771,6 +856,10 @@ export class Browser {
       return false
     }
 
+    if (key === 'n') {
+      this.newTab(undefined, { incognito: true })
+      return true
+    }
     if (key === 't') {
       this.reopenClosed()
       return true

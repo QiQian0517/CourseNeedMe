@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="title desc">
+  <title id="title">CourseNeedMe</title>
+  <desc id="desc">蓝色底上的一本白色翻开书，书页上方悬着一块带播放三角的青色圆角视频屏幕。</desc>
+  <defs>
+    <linearGradient id="blue" x1="70" y1="0" x2="402" y2="512" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2285FA"/>
+      <stop offset=".53" stop-color="#2455E7"/>
+      <stop offset="1" stop-color="#2826AE"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="139" y1="75" x2="351" y2="247" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ACFFF6"/>
+      <stop offset="1" stop-color="#41E4F4"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="265" x2="0" y2="409" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#EDF6FF"/>
+    </linearGradient>
+    <path id="leaf" d="M100 283 Q100 269 114 269 C165 269 213 282 247 307 L247 398 C208 374 159 363 112 363 Q100 363 100 351 Z"/>
+    <path id="cover" d="M86 308 H79 Q66 308 66 321 V382 Q66 397 81 397 C150 393 195 401 240 424 Q256 433 272 424 C317 401 362 393 431 397 Q446 397 446 382 V321 Q446 308 433 308 H426 V364 Q426 379 411 379 C349 378 301 391 256 417 C211 391 163 378 101 379 Q86 379 86 364 Z"/>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#blue)"/>
+  <g id="video">
+    <rect x="120" y="77" width="272" height="171" rx="43" fill="url(#screen)"/>
+    <path d="M225 125 Q225 110 238 117 L310 154 Q326 162.5 310 171 L238 208 Q225 215 225 200 Z" fill="#204AD5"/>
+  </g>
+  <g id="book">
+    <use href="#cover" fill="#82CFFF"/>
+    <g fill="url(#paper)">
+      <use href="#leaf"/>
+      <use href="#leaf" transform="translate(512 0) scale(-1 1)"/>
+    </g>
+  </g>
+</svg>

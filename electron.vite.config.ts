@@ -13,12 +13,14 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: src('src/preload/index.ts'),
+          chooser: src('src/preload/chooser.ts'),
           view: src('src/preload/view.ts')
         }
       }
     }
   },
   renderer: {
+    publicDir: src('src/renderer/public'),
     resolve: {
       alias: { '@shared': src('src/shared') }
     },

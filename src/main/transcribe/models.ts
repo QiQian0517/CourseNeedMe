@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { net, session, type Session } from 'electron'
-import { createWriteStream, promises as fs, statSync, type WriteStream } from 'node:fs'
+import { createWriteStream, promises as fs, rmSync, statSync, type WriteStream } from 'node:fs'
 import type { Readable } from 'node:stream'
 import { join } from 'node:path'
 import type { TranscribeModelId } from '../../shared/types'
@@ -168,6 +168,17 @@ export class ModelStore {
 
   private spec(id: string): ModelSpec | undefined {
     return this.catalog.find((model) => model.id === id)
+  }
+
+  remove(id: TranscribeModelId): void {
+    const spec = this.spec(id)
+    if (!spec) throw new Error('未知的识别模型')
+    // 只清理清单内的文件，保留同目录中的其他内容。
+    for (const file of spec.files) {
+      const target = join(this.dir(spec.id), file.name)
+      rmSync(target, { force: true })
+      rmSync(target + '.part', { force: true })
+    }
   }
 
   /** 某个模型是否已完整下载；同时给出已有的字节数与总字节数。 */

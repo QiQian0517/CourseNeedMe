@@ -2,3 +2,5 @@
 *.jpg binary
 *.png binary
 *.ps1 text eol=crlf
+*.ico binary
+*.icns binary

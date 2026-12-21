@@ -2,7 +2,7 @@
  * 应用内冒烟测试：用 `electron . --smoke` 启动。依赖 tests/run-smoke.mjs 准备的本地测试站点，
  * 通过真实界面、真实网络请求逐项验证，并把截图与报告写入 VD_SMOKE_OUT。
  */
-import { app, BrowserWindow, desktopCapturer, screen } from 'electron'
+import { app, BrowserWindow, desktopCapturer, screen, webContents } from 'electron'
 import { createHash } from 'node:crypto'
 import { existsSync, promises as fs } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -527,7 +527,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     return `封面 ${Math.round(thumbs.sample.thumb!.length / 1024)}KB，截图 ${Math.round(thumbs.flower.thumb!.length / 1024)}KB；${await describeThumbs()}`
   })
 
-  await step('侧边栏：活动栏切换四个页面、收起与展开', async () => {
+  await step('侧边栏：活动栏四个页面、地址栏浏览记录、收起与展开', async () => {
     const button = '.activity-bar .entry'
     const expanded = viewWidth()
     await click(`${button}:nth-child(2)`)
@@ -541,6 +541,13 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     assert(/SenseVoice/.test(await text('.transcribe-view .model-select')), '应能选到 SenseVoice 模型')
     await screenshot('03b-transcribe-empty.png')
     await click(`${button}:nth-child(4)`)
+    await waitFor(() => has('.settings-view'), 5000, '设置页')
+    assert(await has('.toolbar .omnibox + .open-history'), '浏览记录紧邻地址栏右侧')
+    assert(!(await has('.settings-view .open-history, .activity-bar .fa-clock-rotate-left')), '其他位置不重复')
+    await click('.open-history')
+    await waitFor(() => has('.history-view .close-history'), 5000, '浏览记录页面')
+    assert(!(await has('.activity-bar .active .fa-gear')), '浏览记录不高亮设置')
+    await click('.close-history')
     await waitFor(async () => (await has('.settings-view h2')) && (await has('.settings-view .path')), 5000, '设置页面')
     assert((await text('.settings-view h2')) === '设置', '设置页标题')
     assert((await text('.settings-view .path')).includes('downloads'), '设置页应显示下载目录')
@@ -556,6 +563,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     await click(`${button}:nth-child(1)`)
     await waitFor(() => viewWidth() > expanded + 200, 5000, '收起后页面视图变宽')
     const collapsed = viewWidth()
+    await click('.open-history')
+    await waitFor(() => has('.history-view'), 5000, '从收起状态打开历史')
+    await click('.open-history')
+    await waitFor(async () => !(await has('.sidebar')), 5000, '再次点击恢复收起状态')
     await click(`${button}:nth-child(1)`)
     await waitFor(() => Math.abs(viewWidth() - expanded) < 2, 5000, '展开后恢复原宽度')
     return `展开 ${Math.round(expanded)}px，收起 ${Math.round(collapsed)}px`
@@ -1121,6 +1132,28 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     await waitFor(() => has('.transcribe-view .list'), 5000, '回到转写列表')
   }
 
+  if (process.env.VD_SMOKE_MODELS === join(outDir, 'fresh-models')) {
+    await step('转写：首次联网下载单个模型', async () => {
+      const initial = transcribe.state()
+      assert(initial.models.every(m => !m.ready && !m.received && !m.downloading), '必须从空模型目录开始')
+      browser.send('show-view', 'settings')
+      const row = '[data-model="whisper-tiny"] '
+      await waitFor(() => has(row + '.fa-download'), 5000, '设置页下载按钮')
+      assert(!/ffmpeg/i.test(await text('.settings-view .group')), '空模型目录只提示下载模型')
+      await click(row + 'button')
+      await waitFor(() => has(row + 'progress'), 10000, '模型下载进度条')
+      await waitFor(() => {
+        const model = transcribe.state().models.find(m => m.id === 'whisper-tiny')
+        return model?.error || model?.ready
+      }, 285000, '模型下载和校验')
+      const state = transcribe.state()
+      const target = state.models.find(m => m.id === 'whisper-tiny')
+      assert(target?.ready && state.selectedModel === target.id, target?.error || '未自动选中下载的模型')
+      assert(state.models.every(m => m.id === 'whisper-tiny' || !m.received), '不应同时下载其他模型')
+      return state.decoder ?? '未找到解码器'
+    }, 310000)
+  }
+
   await step('转写：解码程序、识别引擎与模型都已就绪', async () => {
     const state = transcribe.state()
     assert(state.canDecode, `转写功能不可用：解码程序 ${state.decoder ?? '没有'}`)
@@ -1155,6 +1188,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
       assert(!(await hits('/models/')).length, '未点击下载时不能联网取模型')
       const pending = manager.downloadModel('whisper-tiny')
       assert(manager.state().models.some((m) => m.id === 'whisper-tiny' && m.downloading), '应显示所选模型进度')
+      let blocked = false
+      try { manager.deleteModel('whisper-tiny') } catch (err) { blocked = String(err).includes('正在下载') }
+      assert(blocked, '下载过程中不可删除')
       await manager.downloadModel('whisper-tiny')
       manager.pauseModel('whisper-tiny')
       await pending
@@ -1162,6 +1198,13 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
       await manager.downloadModel('whisper-tiny')
       const state = manager.state()
       assert(state.models.filter((m) => m.ready).length === 1 && state.selectedModel === 'whisper-tiny', '仅下载并选中所需模型')
+      await manager.downloadModel('sensevoice')
+      manager.deleteModel('whisper-tiny')
+      assert(manager.state().selectedModel === 'sensevoice', '自动切换到剩余模型')
+      manager.deleteModel('sensevoice')
+      assert(manager.state().models.every(m => !m.ready && !m.received), '删除后应清空进度')
+      await manager.downloadModel('whisper-tiny')
+      assert(manager.state().models.some(m => m.id === 'whisper-tiny' && m.ready), '删除后可重新下载')
       return message
     } finally {
       manager.shutdown()
@@ -1393,6 +1436,404 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     }
     return `${count} 条记录，${original.segments.length} 句逐字一致`
   })
+
+  const picker = () => webContents.getAllWebContents().find(wc => !wc.isDestroyed() &&
+    wc.getURL().startsWith('data:text/html') && wc.getTitle() === 'CourseNeedMe 登录账号')
+  const pickerUi = async (code: string) => {
+    const wc = await waitFor(() => picker(), 4000, '独立的账号选择器')
+    await waitFor(() => wc.executeJavaScript("!!document.querySelector('main')"), 3000, '账号列表加载')
+    return wc.executeJavaScript(code)
+  }
+  const pickerClick = async (selector: string) => {
+    const point = await pickerUi(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+      return { x: Math.round(r.left + 14), y: Math.round(r.top + r.height / 2) }
+    })()`)
+    const wc = picker()!
+    wc.focus()
+    for (const type of ['mouseDown', 'mouseUp'] as const)
+      wc.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 })
+    await sleep(120)
+  }
+  const pick = async (name: string) => {
+    const index = await pickerUi(`Array.from(document.querySelectorAll('.account')).findIndex(button =>
+      button.querySelector('span').textContent === ${JSON.stringify(name)})`)
+    assert(index >= 0, '列表中应存在目标账号')
+    await pickerClick('.account:nth-child(' + (index + 1) + ')')
+    await waitFor(() => !picker(), 3000, '选中后收起')
+    await sleep(250)
+  }
+  await step('登录提示：登录后确认、拒绝、失败与临时填充', async () => {
+    const loginPage = A + '/fixtures/login.html'
+    const normal = browser.newTab()
+    const wc = normal.wc
+    const hit = async (selector: string) => {
+      win.focus()
+      wc.focus()
+      await sleep(100)
+      const point = await wc.executeJavaScript(`(() => {
+        const r = document.querySelector('${selector}').getBoundingClientRect()
+        return { x: Math.round(r.x + 8), y: Math.round(r.y + 8) }
+      })()`)
+      for (const type of ['mouseDown', 'mouseUp'] as const)
+        wc.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 })
+    }
+    const enter = async () => {
+      await open(loginPage, 400)
+      await hit('#account')
+      await wc.insertText('demo')
+      await hit('#secret')
+      await wc.insertText('dummy-test')
+      assert(!(await has('.login-offer')), '输入时不能提示')
+    }
+    await open(loginPage, 400)
+    assert(!settings.get().passwordManagerEnabled, '默认不开启密码管理')
+    await hit('#secret')
+    assert(await pickerUi("!!document.querySelector('.consent') && !document.querySelector('input')"), '密码框旁先显示授权')
+    await pickerClick('.consent')
+    await waitFor(() => settings.get().passwordManagerEnabled, 5000, '在密码框旁授权')
+    assert(await pickerUi("!!document.querySelector('input[type=password]') && !document.querySelector('.consent')"), '开启后原地进入面板')
+    await pickerClick('header button')
+    await enter()
+    await wc.executeJavaScript("document.forms[0].action='/fixtures/login.html?failed'")
+    await hit('button')
+    await waitFor(() => normal.url.endsWith('?failed') && !normal.isLoading, 5000, '失败后回到登录页')
+    await sleep(1600)
+    assert(!(await has('.login-offer')), '失败不提示')
+    await enter()
+    await hit('button')
+    await waitFor(() => normal.url.endsWith('/session'), 5000, '手动登录成功')
+    await sleep(1400)
+    assert(!(await has('.login-offer')), '不应再显示要求重新填写的弹窗')
+    const prepareNew = async () => {
+      await open(loginPage, 400)
+      await hit('#secret')
+      await pickerClick('input:first-of-type')
+      await picker()!.insertText('demo')
+      await pickerClick('input[type=password]')
+      await picker()!.insertText('temporary-fake')
+      await pickerClick('.submit')
+      await waitFor(() => wc.executeJavaScript("document.querySelector('#secret').value === 'temporary-fake'"), 5000, '首次直接填充')
+    }
+    await prepareNew()
+    await hit('button')
+    await waitFor(() => has('.login-offer'), 5000, '登录后直接确认')
+    assert((await text('.login-offer b')) === A, '登录来源')
+    assert((await text('.login-offer bdi')) === 'demo', '显示待保存账号')
+    assert((await ui("window.api.invoke('password.list')")).length === 0, '确认前不可保存')
+    await click('.login-offer .decline')
+    await waitFor(async () => !(await has('.login-offer')), 2000, '拒绝保存')
+    assert((await ui("window.api.invoke('password.list')")).length === 0, '拒绝不写入')
+    await prepareNew()
+    await waitFor(() => wc.executeJavaScript("document.querySelector('#secret').value === 'temporary-fake'"), 5000, '临时填充')
+    await sleep(200)
+    await hit('button')
+    await waitFor(() => has('.login-offer'), 5000, '登录后询问')
+    assert(!(await has('.login-offer input')), '临时填充后无需再次输入')
+    await click('.login-offer .btn-primary')
+    await waitFor(() => has('.login-key.saved'), 5000, '确认后写入')
+    await open(loginPage, 400)
+    await hit('#account')
+    await pick('demo')
+    await waitFor(() => wc.executeJavaScript("document.querySelector('#secret').value === 'temporary-fake'"), 5000, '再次自动填充')
+    browser.send('show-view', 'settings')
+    await waitFor(() => has('.password-toggle:checked'), 4000, '设置反映授权')
+    await click('.password-toggle')
+    await waitFor(() => !settings.get().passwordManagerEnabled, 4000, '设置关闭生效')
+    await open(loginPage, 400)
+    await hit('#account')
+    assert(await pickerUi("!!document.querySelector('.consent') && !document.querySelector('.account')"), '关闭后不显示已保存账号')
+    assert((await ui("window.api.invoke('password.list')")).length === 1, '关闭保留已保存记录')
+    await pickerClick('header button')
+    browser.send('show-view', 'videos')
+    await ui(`window.api.invoke('password.list').then(rows => window.api.invoke('password.remove', rows[0].id))`)
+    browser.closeTab(normal.id)
+    return '失败不提示，登录后可拒绝或确认，已保存项再次填充'
+  })
+
+  await step('记住密码：加密保存、点击填充和访问边界', async () => {
+    await ui("window.api.invoke('settings.update', { passwordManagerEnabled: true })")
+    const loginPage = A + '/fixtures/login.html'
+    const normal = browser.newTab()
+    const account = 'demo-only@example.invalid'
+    const dummy = 'fake-test-' + Date.now()
+    const empty = "document.querySelector('#secret').value === ''"
+    const filled = `document.querySelector('#account').value === ${JSON.stringify(account)} &&
+      document.querySelector('#secret').value === ${JSON.stringify(dummy)}`
+    const hit = async (selector = '#account') => {
+      const wc = activeWc()!
+      win.focus()
+      wc.focus()
+      await sleep(100)
+      const point = await wc.executeJavaScript(`(() => {
+        const r = document.querySelector('${selector}').getBoundingClientRect()
+        return { x: Math.round(r.x + 10), y: Math.round(r.y + r.height / 2) }
+      })()`)
+      for (const type of ['mouseDown', 'mouseUp'] as const) wc.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 })
+      await sleep(350)
+    }
+    await open(loginPage, 400)
+    await waitFor(() => has('.login-key'), 4000, '钥匙入口')
+    await click('.login-key')
+    await type('.login-panel input:first-of-type', account)
+    await type('.login-panel input[type=password]', dummy)
+    await click('.login-panel .btn-primary')
+    await waitFor(() => has('.login-key.saved'), 5000, '加密保存')
+    await waitFor(() => normal.wc.executeJavaScript(filled), 4000, '保存后首次填充')
+    const raw = await fs.readFile(join(app.getPath('userData'), 'passwords.sqlite'))
+    assert(!raw.includes(dummy) && !raw.includes(account), '数据库不应含明文账号密码')
+    await open(loginPage + '?again', 350)
+    await normal.wc.executeJavaScript("document.querySelector('#account').click()")
+    await sleep(300)
+    assert(await normal.wc.executeJavaScript(empty), '页面脚本不能触发填充')
+    await hit()
+    assert(await normal.wc.executeJavaScript(empty), '未选择时不应写入密码')
+    await pick(account)
+    assert(await normal.wc.executeJavaScript(filled), '再次访问并点击账号框应自动填充')
+    assert(normal.url.endsWith('?again'), '不应自动提交')
+    await click('.login-key')
+    await type('.login-panel input:first-of-type', 'demo-two')
+    await type('.login-panel input[type=password]', 'dummy-two')
+    await click('.login-panel .btn-primary')
+    await waitFor(async () => !(await has('.login-panel')), 5000, '添加第二个账号')
+    await hit('#secret')
+    assert(await pickerUi("document.querySelectorAll('.account').length === 2"), '同站两个账号均可选择')
+    await pick('demo-two')
+    assert(await normal.wc.executeJavaScript("document.querySelector('#account').value==='demo-two' && document.querySelector('#secret').value==='dummy-two'"), '切换账号和密码')
+    await hit()
+    await pick(account)
+    assert(await normal.wc.executeJavaScript(filled), '切回原账号')
+    await ui(`window.api.invoke('password.save', '${A}', 'demo-two', 'dummy-updated')`)
+    assert((await ui("window.api.invoke('password.list')")).length === 2, '更新同名账号不重复')
+    await hit('#secret')
+    await pick('demo-two')
+    assert(await normal.wc.executeJavaScript("document.querySelector('#secret').value==='dummy-updated'"), '更新密码生效')
+    await ui(`window.api.invoke('password.list').then(rows => window.api.invoke('password.remove', rows.find(row => row.username === 'demo-two').id))`)
+    await open(loginPage + '?script', 350)
+    await normal.wc.executeJavaScript(`document.body.innerHTML = '<main><input id="account"><input id="secret" type="password"><input placeholder="验证码"><button>登 录</button></main>'; true`)
+    await hit()
+    await pick(account)
+    assert(await normal.wc.executeJavaScript(filled), '独立脚本登录框也可填充')
+    await open(loginPage + '?unsafe', 350)
+    await normal.wc.executeJavaScript(`document.forms[0].action = '${B}/session'`)
+    await hit()
+    assert(await normal.wc.executeJavaScript(empty), '不能向跨站提交表单填充')
+    await normal.wc.executeJavaScript("document.forms[0].action='/session'; document.forms[0].method='get'")
+    await hit()
+    assert(await normal.wc.executeJavaScript(empty), 'GET 表单不能填充')
+    await normal.wc.executeJavaScript("document.forms[0].method='post'; document.querySelector('#secret').autocomplete='new-password'")
+    await hit()
+    assert(await normal.wc.executeJavaScript(empty), '新密码框不能填充')
+    await normal.wc.executeJavaScript("document.querySelector('#secret').autocomplete='current-password'; document.querySelector('#secret').value='edited'")
+    await hit()
+    assert(await normal.wc.executeJavaScript("document.querySelector('#secret').value==='edited'"), '保留已有输入')
+    const hidden = browser.newTab(undefined, { incognito: true })
+    await open(loginPage, 400)
+    await hit()
+    assert(!picker() && !(await has('.login-key')) && await hidden.wc.executeJavaScript(empty), '无痕页不应显示或填充')
+    browser.closeTab(hidden.id)
+    await open(loginPage.replace('127.0.0.1', 'localhost'), 400)
+    await hit()
+    assert(!picker() && !(await has('.login-key')) && await normal.wc.executeJavaScript(empty), '禁止其他来源读取')
+    browser.send('show-view', 'settings')
+    await waitFor(() => has('.remove-login'), 4000, '已保存网站列表')
+    await click('.remove-login')
+    await click('.forget')
+    await waitFor(async () => !(await has('.remove-login')), 4000, '删除密码')
+    await open(loginPage, 350)
+    await hit()
+    assert(await normal.wc.executeJavaScript(empty), '删除后不能填充')
+    browser.closeTab(normal.id)
+    browser.send('show-view', 'videos')
+    return '账号及密码框选择、多账号切换、同名更新、隔离与删除均通过'
+  })
+
+  await step('本地存储：localhost 地址、Cookie、localStorage 与 sessionStorage', async () => {
+    const local = 'localhost:' + new URL(A).port + '/fixtures/empty.html'
+    const target = 'http://' + local
+    assert(browser.resolveInput(local) === target, 'localhost 默认使用 HTTP')
+    assert(browser.resolveInput('127.0.0.1:3000') === 'http://127.0.0.1:3000', 'IPv4 回环')
+    assert(browser.resolveInput('[::1]:3000') === 'http://[::1]:3000', 'IPv6 回环')
+    assert(browser.resolveInput('https://localhost:3443') === 'https://localhost:3443', '显式 HTTPS')
+    assert(browser.resolveInput('example.org:8443') === 'https://example.org:8443', '外部域名保留 HTTPS')
+    const first = browser.newTab()
+    await waitFor(() => first.wc.executeJavaScript("!!document.querySelector('.search input')"), 5000, '新标签页搜索')
+    await first.wc.executeJavaScript(`(() => {
+      const box = document.querySelector('.search input')
+      box.value = '${local}'
+      box.dispatchEvent(new Event('input', {bubbles:true}))
+      box.form.requestSubmit()
+    })()`).catch(() => {})
+    await waitFor(() => first.wc.getURL() === target && first.title === '空白页', 8000, '从搜索框打开 localhost')
+    await first.wc.executeJavaScript("localStorage.setItem('demo','local'); sessionStorage.setItem('demo','tab'); document.cookie='demo=shared; Path=/'")
+    const shared = "document.cookie.includes('demo=shared') && localStorage.getItem('demo')==='local'"
+    const reloaded = new Promise<void>(resolve => first.wc.once('did-finish-load', () => resolve()))
+    first.wc.reload()
+    await reloaded
+    await waitFor(() => !first.wc.isLoading() && first.wc.executeJavaScript(shared + " && sessionStorage.getItem('demo')==='tab'"), 6000, '刷新保留')
+    const second = browser.newTab()
+    await open(local, 350)
+    assert(second.wc.getURL() === target && await second.wc.executeJavaScript(shared + " && !sessionStorage.getItem('demo')"), '同源共享 Cookie 与 localStorage，sessionStorage 按标签页独立')
+    const privateTab = browser.newTab(undefined, {incognito:true})
+    await open(local, 350)
+    assert(await privateTab.wc.executeJavaScript("!document.cookie.includes('demo=shared') && !localStorage.getItem('demo')"), '无痕隔离')
+    browser.closeTab(privateTab.id)
+    browser.closeTab(second.id)
+    browser.closeTab(first.id)
+    return '两个入口打开 HTTP localhost，刷新、同源和无痕隔离通过'
+  })
+
+  await step('地址建议：去重、键盘选择、点击、清除和无痕隔离', async () => {
+    const url = A + '/fixtures/empty.html?hint-test='
+    const normal = browser.newTab()
+    await open(url + 'one', 300)
+    await open(url + 'two', 300)
+    await open(url + 'one', 300)
+    const field = '.omnibox-input'
+    const query = async (value: string) => {
+      await waitFor(async () => {
+        win.focus()
+        win.webContents.focus()
+        await ui("document.querySelector('.omnibox-input').focus()")
+        return has('.omnibox.focused')
+      }, 4000, '地址栏焦点')
+      await type(field, value)
+    }
+    await normal.wc.executeJavaScript("document.title='Course Test'")
+    await waitFor(() => browser.history.suggest('c').some(row => row.url === url + 'one'), 4000, '单字母标题匹配')
+    win.focus()
+    normal.wc.focus()
+    normal.wc.sendInputEvent({ type: 'keyDown', keyCode: 'L', modifiers: ['control'] })
+    normal.wc.sendInputEvent({ type: 'keyUp', keyCode: 'L', modifiers: ['control'] })
+    await waitFor(() => has('.omnibox.focused'), 3000, 'Ctrl+L 切换到地址栏')
+    await sleep(120)
+    for (const type of ['keyDown', 'char', 'keyUp'] as const) {
+      win.webContents.sendInputEvent({ type, keyCode: 'c' })
+    }
+    await waitFor(() => ui(`document.querySelector('.omnibox-input').value === 'c' && !!document.querySelector('.suggestion[title$="=one"]')`), 4000, '输入单个 c 出现联想')
+    await query('HINT-TEST')
+    await waitFor(() => ui("document.querySelectorAll('.suggestion').length === 2"), 4000, '地址去重')
+    await waitFor(async () => normal.view.getBounds().y >= Math.floor(await ui("document.querySelector('#address-suggestions').getBoundingClientRect().bottom")), 4000, '原生视图避开建议')
+    await press(field, 'Escape')
+    assert(!(await has('.suggestion')), 'Esc 收起')
+    await query('hint-test')
+    await waitFor(() => has('.suggestion'), 4000, '重新展开')
+    await press(field, 'ArrowDown')
+    await press(field, 'ArrowDown')
+    await ui("document.querySelector('.omnibox').requestSubmit()")
+    await waitFor(() => normal.url === url + 'two' && !normal.isLoading, 5000, '键盘打开记录')
+    await normal.wc.executeJavaScript("document.title='联想测试'")
+    await query('联想')
+    await waitFor(() => has('.suggestion'), 4000, '中文标题')
+    await query('hint-test=one')
+    await waitFor(() => has('.suggestion'), 4000, '网址')
+    await click('.suggestion')
+    await waitFor(() => normal.url === url + 'one' && !normal.isLoading, 5000, '点击打开记录')
+    const privateTab = browser.newTab(undefined, { incognito: true })
+    try {
+      await waitFor(async () => !privateTab.wc.isLoading() && await has('.private-label') &&
+        await privateTab.wc.executeJavaScript("!!document.querySelector('.search input')"), 5000, '无痕新标签页就绪')
+      await query('hint-test')
+      await sleep(350)
+      assert(!(await has('.suggestion')) && !(await ui("window.api.invoke('history.suggest','hint-test')")).length, '无痕不联想')
+    } finally {
+      browser.closeTab(privateTab.id)
+    }
+    await waitFor(async () => !(await has('.private-label')), 5000, '普通状态')
+    await query('hint-test')
+    await waitFor(() => has('.suggestion'), 4000, '显示建议')
+    browser.clearHistory(browser.history.list().filter(row => row.url.startsWith(url)).map(row => row.id))
+    await sleep(350)
+    assert(!(await has('.suggestion')), '清除后不再提示')
+    browser.closeTab(normal.id)
+    return '地址联想及隐私验证通过'
+  })
+
+  await step('浏览记录：无痕隔离、关闭重置、组合筛选和删除确认', async () => {
+    const url = A + '/fixtures/empty.html?history-test='
+    browser.newTab()
+    await open(url + 'keep', 300)
+    const normal = active()!
+    await normal.wc.executeJavaScript("localStorage.setItem('mode','normal'); document.cookie='mode=normal'")
+    await open(url + 'remove', 300)
+    await normal.wc.executeJavaScript("document.title='HistoryMarker'")
+    await waitFor(() => browser.history.list().some(row => row.title === 'HistoryMarker'), 5000, '更新标题')
+    await click('.private-tab')
+    await waitFor(() => active()?.incognito && !active()?.isLoading, 5000, '无痕标签页')
+    await open(url + 'secret', 300)
+    const first = active()!
+    assert(await has('.private-label'), '地址栏显示无痕标识')
+    assert(!first.wc.session.isPersistent() && browser.privateHttpFor(first.wc.id)?.browserSession === first.wc.session, '媒体使用无痕会话')
+    const clean = "localStorage.getItem('mode') === null && !document.cookie.includes('mode=')"
+    assert(await first.wc.executeJavaScript(clean), '不能读取普通页站点数据')
+    await first.wc.executeJavaScript("localStorage.setItem('mode','private'); document.cookie='mode=private'")
+    const child = browser.newTab(url + 'child', { after: first.id })
+    await waitFor(() => child.url === url + 'child' && !child.isLoading, 5000, '子标签页')
+    assert(child.incognito && child.wc.session === first.wc.session, '子标签继承无痕状态')
+    browser.closeTab(first.id)
+    assert(await child.wc.executeJavaScript("localStorage.getItem('mode') === 'private'"), '其他无痕页继续使用该会话')
+    browser.closeTab(child.id)
+    const fresh = browser.newTab(undefined, { incognito: true })
+    await open(url + 'fresh', 400)
+    assert(await fresh.wc.executeJavaScript(clean), '最后一个无痕页关闭后清空站点数据')
+    browser.closeTab(fresh.id)
+    assert(await normal.wc.executeJavaScript("localStorage.getItem('mode') === 'normal'"), '普通会话未受影响')
+    const rows = () => browser.history.list().filter(row => row.url.startsWith(url))
+    assert(rows().length === 2, '仅记录普通页')
+    browser.send('show-view', 'history')
+    await waitFor(() => has('.history-view .visit'), 5000, '记录列表')
+    await type('.history-view input[type=search]', 'historymarker')
+    const period = (value: string) => ui(`(() => {
+      const el = document.querySelector('.history-view select')
+      el.value = '${value}'
+      el.dispatchEvent(new Event('change'))
+    })()`)
+    await period('custom')
+    assert(await has('.clear-history:disabled'), '自定义范围无效时不能删除')
+    await type('.history-view label:first-of-type input', '2000-01-01T00:00')
+    await type('.history-view label:last-of-type input', '2000-01-01T23:59')
+    assert(await has('.clear-history:disabled') && !(await has('.history-view .visit')), '排除时间范围外的记录')
+    await type('.history-view label:last-of-type input', '2099-01-01T23:59')
+    assert(await has('.history-view .visit'), '自定义时间范围内可匹配')
+    await period('1')
+    await waitFor(() => has('.visit .open[title$="=remove"]'), 5000, '匹配标题')
+    await click('.clear-history')
+    assert((await text('.confirm strong')).includes(' 1 '), '仅一条匹配')
+    await click('.confirm .btn')
+    assert(rows().length === 2, '取消不删除')
+    await type('.history-view input[type=search]', 'HISTORY-TEST=REMOVE')
+    await click('.clear-history')
+    await click('.confirm-delete')
+    await waitFor(() => rows().length === 1, 5000, '删除匹配项')
+    await normal.wc.executeJavaScript("document.title='changed'")
+    await sleep(200)
+    assert(rows().length === 1 && rows()[0].url.endsWith('keep'), '保留未匹配项且标题变化不会恢复记录')
+    browser.closeTab(normal.id)
+    browser.send('show-view', 'videos')
+    return '普通与无痕会话隔离，关闭重置，时间与关键词组合清除通过'
+  })
+
+  if (process.env.VD_SMOKE_MODELS === join(outDir, 'disposable-models')) {
+    await step('转写：设置页取消及确认删除模型', async () => {
+      browser.send('show-view', 'settings')
+      await waitFor(() => has('.settings-view .delete-model'), 5000, '可删除的模型')
+      assert(!(await has('.settings-view .setup')), '已就绪不应显示准备框')
+      const row = '[data-model="sensevoice"] '
+      await click(row + '.delete-model')
+      await click(row + '.cancel-delete')
+      assert(await has(row + '.delete-model'), '取消后模型仍可用')
+      const count = transcribe.state().jobs.length
+      for (const model of transcribe.state().models.filter(m => m.ready)) {
+        const prefix = '[data-model="' + model.id + '"] '
+        await click(prefix + '.delete-model')
+        await click(prefix + '.confirm-delete')
+        await waitFor(() => has(prefix + '.fa-download'), 5000, '删除后恢复下载按钮')
+      }
+      assert(transcribe.state().jobs.length === count, '保留转写记录')
+      assert(!/ffmpeg/i.test(await text('.settings-view .group')), '未下载时模型区域不提示解码器')
+      browser.send('show-view', 'videos')
+    })
+  }
 
   await step('收尾：停止所有任务后没有残留的中间文件', async () => {
     for (const task of downloads.list()) {

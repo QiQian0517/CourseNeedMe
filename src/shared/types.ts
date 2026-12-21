@@ -7,11 +7,19 @@ export interface Rect {
   height: number
 }
 
-export type SidebarView = 'videos' | 'downloads' | 'transcribe' | 'settings'
+export type SidebarView = 'videos' | 'downloads' | 'transcribe' | 'history' | 'settings'
 
 /* ---------------------------------- 标签页 ---------------------------------- */
 
+export interface HistoryEntry {
+  id: number
+  url: string
+  title: string
+  visitedAt: number
+}
+
 export interface TabInfo {
+  incognito: boolean
   id: number
   url: string
   title: string
@@ -228,6 +236,7 @@ export interface Settings {
   /** 有 ffmpeg 时把 TS 封装的 HLS 转封装为 MP4 */
   remuxToMp4: boolean
   searchEngine: SearchEngine
+  passwordManagerEnabled: boolean
   sidebarOpen: boolean
   sidebarWidth: number
   activeView: SidebarView
@@ -267,6 +276,18 @@ export const IPC = {
 /** 渲染进程 → 主进程，需要返回值（ipcRenderer.invoke）。 */
 export interface InvokeApi {
   'app.checkUpdate': { args: []; result: string | null }
+  'history.suggest': { args: [query: string]; result: HistoryEntry[] }
+  'browser.nativeMode': { args: []; result: 'webview2' | 'system' }
+  'browser.openNative': { args: [tabId: number, origin: string]; result: void }
+  'password.confirm': { args: [id: string]; result: void }
+  'password.dismiss': { args: [id: string]; result: void }
+  'password.prepare': { args: [origin: string, username: string, password: string]; result: void }
+  'password.site': { args: []; result: { origin: string; saved: boolean } | null }
+  'password.save': { args: [origin: string, username: string, password: string]; result: void }
+  'password.list': { args: []; result: Array<{ id: number; origin: string; username: string }> }
+  'password.remove': { args: [id: number]; result: void }
+  'history.list': { args: []; result: HistoryEntry[] }
+  'history.clear': { args: [ids: number[]]; result: void }
   'app.snapshot': { args: []; result: AppSnapshot }
   'videos.list': { args: []; result: VideoListState }
   /** name 传空字符串表示恢复默认文件名 */
@@ -293,6 +314,7 @@ export interface InvokeApi {
   'settings.downloadDecoder': { args: []; result: void }
   'settings.downloadModel': { args: [id: TranscribeModelId]; result: void }
   'settings.pauseModel': { args: [id: TranscribeModelId]; result: void }
+  'settings.deleteModel': { args: [id: TranscribeModelId]; result: void }
   'transcribe.selectModel': { args: [id: TranscribeModelId]; result: void }
   'transcribe.selectLanguage': { args: [language: TranscribeLanguage]; result: void }
   /** 弹出保存对话框并导出；用户取消时返回 null */
@@ -301,6 +323,7 @@ export interface InvokeApi {
 
 /** 渲染进程 → 主进程，单向通知（ipcRenderer.send）。 */
 export interface SendApi {
+  'tabs.private': []
   'tabs.create': [url?: string]
   'tabs.close': [id: number]
   'tabs.activate': [id: number]
@@ -326,6 +349,9 @@ export interface EventApi {
   decoderProgress: { status: string; received: number; total: number }
   'target-url': string
   toast: ToastPayload
+  'password-offer': { id: string; origin: string; saved: boolean; username: string } | null
+  'password-changed': undefined
+  'history-changed': undefined
   'show-view': SidebarView
   transcribe: TranscribeState
   /** 正在转写的那条记录（带逐句内容），界面每秒左右收到一次 */

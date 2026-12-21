@@ -16,6 +16,7 @@ const counts = computed(
     videos: store.videos.items.length,
     downloads: activeDownloads.value.length,
     transcribe: activeTranscriptions.value.length,
+    history: 0,
     settings: 0
   })
 )

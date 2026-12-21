@@ -2,24 +2,24 @@
 
 桌面视频下载浏览器，支持网页媒体发现、文件下载和本地语音转文字。基于 Electron 45、Vue 3 和 TypeScript。
 
-[下载 v1.0.2](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v1.0.2) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v1.1.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v1.1.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
 
 ## 安装与使用
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/CourseNeedMe-1.0.2-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/CourseNeedMe-1.0.2-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/CourseNeedMe-1.0.2-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/CourseNeedMe-1.0.2-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v1.0.2.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v1.1.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
 1. 在地址栏打开页面，播放视频。右侧视频卡片提供等大的 **下载视频** 和 **转为文字** 按钮。
 2. 仅下载视频无需语音模型。首次转写请打开 **设置 → 转写模型**，只点需要的一款。中文课程推荐 SenseVoice。首次成功下载会选中该模型，后续可点击「使用」切换。
-3. 四个安装包均内置 FFmpeg 转写解码器。设置顶部会显示准备状态，缺少内置文件时才提供备用下载。模型支持暂停和继续，进度条下会显示换源和校验状态。
+3. 四个安装包均内置 FFmpeg 转写解码器。已下载的模型可在设置中单独删除，转写记录会保留。删除当前模型后会自动切换到其他已下载模型。模型支持暂停和继续，进度条下会显示换源和校验状态。
 4. 返回视频卡片点 **转为文字**，或在「转写」中选择本地文件。可以复制结果，导出 TXT 或 SRT。
 
 ![视频卡片上的下载与转写按钮](docs/course.png)
@@ -38,6 +38,7 @@ npm run dev        # 开发模式：界面改动即时生效
 构建与运行：
 
 ```bash
+npm run build:native  # Windows 原生浏览组件，需要 .NET SDK 和 WebView2 运行时。其他平台跳过
 npm run build      # 产物在 out/
 npm start          # 等同于 electron-vite preview，加载 out/ 里的构建产物
 ```
@@ -51,11 +52,14 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - 多标签页、前进后退、重新加载、新标签页（时钟、搜索框、常用网站）、内置错误页。
 - 地址栏可以直接输入网址，也可以输入关键词用搜索引擎搜索（必应、百度、Google、DuckDuckGo，可在设置里切换）。
 - `target="_blank"` 和 `window.open` 都在当前窗口的新标签页里打开，不会弹出第二个窗口。
+- 点击标签栏的无痕图标可新建无痕页。无痕页共用独立的临时会话，关闭最后一页后清除站点数据。网页打开的子标签继承无痕模式，加号仍打开普通页。无痕页不记入浏览记录，也不能恢复关闭的页面。下载任务和转写结果在本次运行中仍然可见，下载和导出的文件会保留。
 - 网页使用独立的会话，登录状态、缓存与界面层互不影响。
 - 权限请求（通知、定位、摄像头等）会弹窗询问；除 `mailto:`、`tel:` 外的外部协议（网盘、游戏平台等客户端的唤起链接）交给系统里其他程序打开前会先确认。
 
 | 快捷键 | 作用 |
 | --- | --- |
+| Ctrl+H | 打开浏览记录 |
+| Ctrl+Shift+N | 新建无痕标签页 |
 | `Ctrl+T` / `Ctrl+W` | 新建 / 关闭标签页 |
 | `Ctrl+Tab`、`Ctrl+PageDown` / `Ctrl+PageUp`、`Ctrl+Shift+Tab` | 切换到下一个 / 上一个标签页 |
 | `Ctrl+1` … `Ctrl+8`、`Ctrl+9` | 切换到对应序号 / 最后一个标签页 |
@@ -68,6 +72,22 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 | `Ctrl+0`、`Ctrl++`、`Ctrl+-` | 页面缩放（界面本身不缩放） |
 | `F11` / `F12`、`Ctrl+Shift+I` | 窗口全屏 / 开发者工具 |
 
+### 记住密码
+
+**在当前标签页登录并下载视频**（Windows、macOS、Linux）
+
+密码管理默认关闭。首次点击普通 HTTPS 网页的账号框或密码框，选择“开启密码管理”。开关对本机普通标签页生效，无痕页不启用。以后只可在“设置 → 密码管理”关闭，关闭后停止保存和填充，已有记录保留。
+
+在带有 CourseNeedMe 和网站地址的面板中输入一次账号密码，点击“填入登录页”，再按网站要求登录。登录完成后在右上角核对账号，点击“保存”或“更新”。应用根据页面跳转和登录框状态判断结果，部分多步认证可能无法识别。若直接在网页中输入，应用不会提取或保存密码，也不会要求重填。
+
+下次点击登录框时选择账号即可填入。不同账号分别保存，相同账号会更新。临时凭据只在内存中加密保留，切换标签、拒绝或超时后丢弃。也可以在地址栏钥匙面板里选“保存并填充”。可在“设置 → 已保存的密码”逐条删除，清除浏览记录不影响密码。
+
+内置密码库使用 Electron safeStorage，网站来源（协议、主机和端口）作为本地索引。系统安全存储不可用时不保存。无痕页、嵌入框架、跨站提交和 GET 表单不支持填充。只在可信网站使用，网页脚本可以读取已填入的内容。
+
+**直接在网页里输入，使用浏览器的保存提示**
+
+从网站首页点击地址栏钥匙，选择“原生浏览窗口”（Windows WebView2）或“在系统浏览器打开”（macOS、Linux 及未构建 Windows 组件的开发环境）。仅传递 HTTPS 页面地址，移除查询参数和片段。请在新窗口重新走登录流程，是否提示保存由浏览器、网站和本机策略决定。此方式使用独立的密码库、登录状态和浏览记录，不会将密码或登录状态导入下载标签页，也不支持应用内视频发现。Windows 使用 CourseNeedMe 独立的 WebView2 配置文件，不会读取日常 Edge 配置。
+
 ### 右侧边栏
 
 侧边栏的最右边是一条常驻的活动栏（VS Code 风格），四个按钮对应四个页面，再点一次当前页面的按钮会收起侧边栏；侧边栏与页面之间有可拖动的分隔条。
@@ -75,7 +95,9 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 1. **当前页面视频**：列出当前标签页里的视频，每张卡片有缩略图、名称、分辨率、大小、来源站点。支持按名称或地址筛选、按类型（文件 / HLS / DASH）过滤、「全部下载」和「重新扫描」。
 2. **下载任务**：所有下载任务及其进度、速度、剩余时间；可以暂停、继续、取消、重试、打开文件、打开所在文件夹、全部暂停、全部继续、清除记录。网页自己触发的下载（点击下载链接、另存为）也会出现在这里。
 3. **转写**：把视频和音频里的话转成文字，见下一节。
-4. **设置**：下载文件夹（不设置就用系统的「下载」文件夹）、同时下载的任务数、分片并发数、ffmpeg、搜索引擎。
+4. **设置** 包含密码管理、下载文件夹（不设置就用系统的「下载」文件夹）、同时下载的任务数、分片并发数、ffmpeg、搜索引擎。
+
+点击地址栏右侧的时钟图标或按 Ctrl+H 打开浏览记录。记录按时间倒序显示，支持按标题或网址包含的关键词和访问时间组合筛选。支持单条删除、清除匹配项和清空全部。自定义范围包括结束时间所在的分钟。清除记录不会删除 Cookie、下载文件或转写结果。
 
 在网页里的视频上点右键可以「下载此视频」，不必经过右侧列表（列表里没有的地址也能下载）。
 

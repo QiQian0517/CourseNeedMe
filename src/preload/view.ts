@@ -1,5 +1,6 @@
 /** 页面视图的 preload：运行在隔离世界（contextIsolation + sandbox），负责发现页面里的视频。 */
 
+import { installLoginFill } from './login'
 import { ipcRenderer } from 'electron'
 import { PAGE_CHANNEL, type PageCaptureReply, type PageFoundItem, type PageReport } from '../shared/page'
 
@@ -11,6 +12,7 @@ const MAX_THUMB_CHARS = 240_000
 type ThumbState = { url: string; data: string | null; settled: boolean }
 
 const isTopFrame = window.self === window.top
+if (isTopFrame) installLoginFill()
 const thumbStates = new WeakMap<HTMLVideoElement, ThumbState>()
 /** 已经发给主进程的缩略图，未变化的不再重复发送。 */
 const sentThumbs = new Map<string, string | null>()

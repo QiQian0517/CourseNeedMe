@@ -63,7 +63,7 @@ interface RegisterInfo {
 }
 
 export interface RegistryHooks {
-  http: () => HttpService
+  http: (wcId: number) => HttpService
   pageTitle: (wcId: number) => string
   pageUrl: (wcId: number) => string
   /** 让浏览器把页面上对应的视频画面截下来 */
@@ -510,8 +510,8 @@ export class VideoRegistry {
     entry.stale = false
     entry.staleAt = 0
     this.scheduleEmit(wcId)
+    const http = this.hooks.http(wcId)
     try {
-      const http = this.hooks.http()
       const referer = entry.referrer || bucket.pageUrl || null
       if (entry.kind === 'hls') {
         const probe = await probeHls(entry.url, http, referer)
@@ -556,7 +556,7 @@ export class VideoRegistry {
     } catch (err) {
       entry.error = describeError(err)
       if (isRefused(err)) this.markStale(entry.id, STALE_MESSAGE)
-      log.warn('videos', `解析播放列表失败 ${safeUrl(entry.url)}：${entry.error}`)
+      if (http.browserSession.isPersistent()) log.warn('videos', `解析播放列表失败 ${safeUrl(entry.url)}：${entry.error}`)
     } finally {
       entry.probing = false
       this.scheduleEmit(wcId)
@@ -577,11 +577,11 @@ export class VideoRegistry {
   }
 
   private async makeThumb(wcId: number, bucket: Bucket, entry: VideoEntry): Promise<void> {
-    if (!bucket.entries.has(entry.id) || entry.thumb || entry.thumbAttempts >= MAX_THUMB_ATTEMPTS) return
+    if (this.buckets.get(wcId) !== bucket || !bucket.entries.has(entry.id) || entry.thumb || entry.thumbAttempts >= MAX_THUMB_ATTEMPTS) return
     entry.thumbAttempts++
     try {
       let thumb: string | null = null
-      if (entry.posterUrl) thumb = await fetchPosterThumb(this.hooks.http(), entry.posterUrl, bucket.pageUrl || null)
+      if (entry.posterUrl) thumb = await fetchPosterThumb(this.hooks.http(wcId), entry.posterUrl, bucket.pageUrl || null)
       if (!thumb && entry.fromElement) thumb = await this.hooks.captureThumb(wcId, entry)
       thumb = usableThumb(thumb)
       if (thumb) {

@@ -95,6 +95,8 @@ export class TranscribeManager {
   private emitTimer: NodeJS.Timeout | null = null
   private closed = false
 
+  private readonly privateSources = new WeakMap<Job, HttpService>()
+
   constructor(private readonly deps: TranscribeDeps) {
     this.restore()
     // 上次运行留下的临时文件没用了。
@@ -147,11 +149,11 @@ export class TranscribeManager {
 
   /* --------------------------------- 新任务 --------------------------------- */
 
-  startVideo(video: VideoItem, pageUrl: string): TranscribeJobInfo {
+  startVideo(video: VideoItem, pageUrl: string, privateHttp?: HttpService): TranscribeJobInfo {
     if (video.drm) throw new Error('这个视频受 DRM 保护，没法转写')
     const existing = this.jobs.find((job) => job.input?.url === video.url && isActive(job.status))
     if (existing) return this.info(existing)
-    return this.enqueue({ kind: video.kind, url: video.url, pageUrl, duration: video.duration ?? null }, video.name, video.url)
+    return this.enqueue({ kind: video.kind, url: video.url, pageUrl, duration: video.duration ?? null }, video.name, video.url, privateHttp)
   }
 
   startFile(path: string): TranscribeJobInfo {
@@ -160,7 +162,7 @@ export class TranscribeManager {
     return this.enqueue({ kind: 'local', url: path, pageUrl: '', duration: null }, basename(path), path)
   }
 
-  private enqueue(input: SourceInput, title: string, source: string): TranscribeJobInfo {
+  private enqueue(input: SourceInput, title: string, source: string, privateHttp?: HttpService): TranscribeJobInfo {
     if (this.closed) throw new Error('应用正在退出')
     this.requireModel(this.selectedModel)
     if (!this.canDecode()) throw new Error(this.deps.decoderPath() ? '识别引擎没能加载，请重新安装依赖后再试' : '请先在设置中配置 FFmpeg')
@@ -182,6 +184,7 @@ export class TranscribeManager {
       removeAfterRun: false,
       usedTempFile: false
     }
+    if (privateHttp) this.privateSources.set(job, privateHttp)
     this.jobs.unshift(job)
     this.queueSave()
     this.scheduleEmit(job)
@@ -213,7 +216,7 @@ export class TranscribeManager {
       const recognizer = await this.getRecognizer(job.model)
       job.detail = '正在读取视频信息'
       this.scheduleEmit(job)
-      const source = await createSource(job.input as SourceInput, this.deps.http)
+      const source = await createSource(job.input as SourceInput, this.privateSources.get(job) ?? this.deps.http)
       job.detail = '正在转写'
       const result = await transcribe(source, recognizer, decoder, {
         signal: controller.signal,
@@ -238,7 +241,7 @@ export class TranscribeManager {
       } else {
         job.status = 'error'
         job.error = describeError(err)
-        log.error('transcribe', `转写失败「${job.title}」：${job.error}`)
+        if (!this.privateSources.has(job)) log.error('transcribe', `转写失败「${job.title}」：${job.error}`)
       }
     } finally {
       job.detail = null
@@ -288,6 +291,26 @@ export class TranscribeManager {
 
   pauseModel(id: TranscribeModelId): void {
     this.downloads.get(id)?.abort()
+  }
+
+  deleteModel(id: TranscribeModelId): void {
+    if (!specOf(id)) throw new Error('未知的识别模型')
+    if (this.downloads.has(id)) throw new Error('模型正在下载，请稍后再试')
+    if (this.jobs.some(job => job.model === id && (isActive(job.status) || job.id === this.current?.id))) {
+      throw new Error('该模型有进行中或排队的转写任务，请完成或取消任务后再删除')
+    }
+    this.requireModel(id)
+    if (this.recognizer?.model === id) this.recognizer = null
+    try {
+      this.deps.store.remove(id)
+      this.modelErrors.delete(id)
+    } finally {
+      if (id === this.selectedModel && !this.deps.store.status(id).ready) {
+        const next = MODELS.find(model => this.deps.store.status(model.id).ready)
+        if (next) this.selectModel(next.id)
+      }
+      this.scheduleEmit()
+    }
   }
 
   /** 取模型的识别器。同一个模型的识别器留在内存里重复用，换模型或长时间不用时重新加载。 */
@@ -433,7 +456,7 @@ export class TranscribeManager {
       const index = this.jobs.map((job) => job.status).lastIndexOf('done')
       this.jobs.splice(index >= 0 ? index : this.jobs.length - 1, 1)
     }
-    const data: StoredData = { version: 1, selectedModel: this.selectedModel, language: this.language, jobs: this.jobs }
+    const data: StoredData = { version: 1, selectedModel: this.selectedModel, language: this.language, jobs: this.jobs.filter(job => !this.privateSources.has(job)) }
     const tmp = `${this.deps.stateFile}.tmp`
     void fs
       .writeFile(tmp, JSON.stringify(data), 'utf8')

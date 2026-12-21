@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
+import LoginOffer from './components/LoginOffer.vue'
+import type { EventApi } from '@shared/types'
 import ActivityBar from './components/ActivityBar.vue'
 import StatusBar from './components/StatusBar.vue'
 import TabStrip from './components/TabStrip.vue'
 import Toolbar from './components/Toolbar.vue'
 import DownloadsView from './components/side/DownloadsView.vue'
+import HistoryView from './components/side/HistoryView.vue'
 import SettingsView from './components/side/SettingsView.vue'
 import TranscribeView from './components/side/TranscribeView.vue'
 import VideosView from './components/side/VideosView.vue'
@@ -26,6 +29,8 @@ function openRelease(): void {
   void window.api.invoke('shell.openExternal', 'https://github.com/QiQian0517/CourseNeedMe/releases/tag/' + update.value).catch(() => {})
 }
 
+const offer = ref<EventApi['password-offer']>(null)
+onUnmounted(window.api.on('password-offer', value => { offer.value = value }))
 const dragging = ref(false)
 
 function onSplitterDown(event: PointerEvent): void {
@@ -51,7 +56,7 @@ function endDrag(): void {
 <template>
   <div class="app" :class="{ dragging }">
     <TabStrip />
-    <Toolbar />
+    <div class="address-area"><Toolbar /></div>
     <div class="update-slot">
       <div v-if="update" class="update" role="status">
         CourseNeedMe {{ update }} 已发布
@@ -64,7 +69,7 @@ function endDrag(): void {
         <div ref="slotEl" class="view-slot"></div>
       </section>
 
-      <template v-if="store.sidebarOpen">
+      <template v-if="store.sidebarOpen || offer">
         <div
           class="splitter"
           title="拖动调整侧边栏宽度"
@@ -74,9 +79,11 @@ function endDrag(): void {
           @pointercancel="endDrag"
         ></div>
         <aside class="sidebar" :style="{ width: `${store.sidebarWidth}px` }">
+          <LoginOffer v-if="offer" :key="offer.id" :offer="offer" />
           <VideosView v-if="store.view === 'videos'" />
           <DownloadsView v-else-if="store.view === 'downloads'" />
           <TranscribeView v-else-if="store.view === 'transcribe'" />
+          <HistoryView v-else-if="store.view === 'history'" />
           <SettingsView v-else />
         </aside>
       </template>
@@ -142,6 +149,7 @@ function endDrag(): void {
 }
 
 .sidebar {
+  position: relative;
   flex: none;
   display: flex;
   flex-direction: column;

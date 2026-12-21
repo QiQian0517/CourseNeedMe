@@ -2,7 +2,7 @@
 // 用法：npm run test:smoke（需先 npm run build 与 npm run setup:fixtures）
 //      npm run test:smoke:dev —— 不用构建，直接测 `electron-vite dev`（即 npm run dev 走的那条路）
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -45,6 +45,16 @@ const env = {
   // 转写测试用的识别模型（setup:fixtures 下载好）和语音素材目录
   VD_SMOKE_MODELS: join(projectRoot, 'tests', 'fixtures', 'models'),
   VD_SMOKE_ASR: join(projectRoot, 'tests', 'fixtures', 'asr')
+}
+// 测试确认删除时只能操作副本，避免改动下载好的测试素材。
+if (process.argv.includes('--model-delete')) {
+  const copy = join(artifacts, 'disposable-models')
+  await cp(env.VD_SMOKE_MODELS, copy, { recursive: true })
+  env.VD_SMOKE_MODELS = copy
+}
+if (process.argv.includes('--fresh-model')) {
+  env.VD_SMOKE_MODELS = join(artifacts, 'fresh-models')
+  env.VD_SMOKE_ONLY = '启动：界面,转写：首次联网下载,转写：切换识别模型'
 }
 // 默认测试构建产物；加 --dev 时改测 `electron-vite dev`（界面由开发服务器提供）。
 const devMode = process.argv.includes('--dev')

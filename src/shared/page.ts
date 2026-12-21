@@ -29,6 +29,12 @@ export interface PageCaptureReply {
 }
 
 export const PAGE_CHANNEL = {
+  loginAttempt: 'vd:login:attempt',
+  loginResult: 'vd:login:result',
+  loginEdited: 'vd:login:edited',
+  loginClose: 'vd:login:close',
+  loginFocus: 'vd:login:focus',
+  loginFill: 'vd:login:fill',
   /** 页面 → 主进程：页面上的视频清单 */
   report: 'vd:page:videos',
   /** 主进程 → 页面：请求补拍某个视频的缩略图 */

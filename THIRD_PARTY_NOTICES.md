@@ -3,6 +3,7 @@
 CourseNeedMe source code is MIT licensed. The following components retain their original licenses.
 
 - Electron and Chromium notices are also included in the corresponding runtime distribution.
+- Microsoft.Web.WebView2 (Windows only), see resources/native/WebView2-LICENSE.txt and WebView2-NOTICE.txt.
 - Vue (MIT), https://github.com/vuejs/core
 - Font Awesome Free (OFL / MIT / CC BY), https://fontawesome.com/
 - sherpa-onnx (Apache-2.0), https://github.com/k2-fsa/sherpa-onnx

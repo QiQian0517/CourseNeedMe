@@ -27,14 +27,15 @@ function onStripDoubleClick(event: MouseEvent): void {
       v-for="tab in store.tabs.tabs"
       :key="tab.id"
       class="tab"
-      :class="{ active: tab.id === store.tabs.activeTabId }"
+      :class="{ active: tab.id === store.tabs.activeTabId, incognito: tab.incognito }"
       :title="tooltip(tab)"
       @click="api.send('tabs.activate', tab.id)"
       @auxclick.middle.prevent="api.send('tabs.close', tab.id)"
     >
       <span class="tab-icon">
-        <i v-if="tab.isLoading" class="fa-solid fa-spinner spin"></i>
-        <i v-else-if="tab.isHome" class="fa-regular fa-star"></i>
+        <i v-if="tab.incognito" class="fa-solid fa-user-secret"></i>
+        <i v-else-if="tab.isLoading" class="fa-solid fa-spinner spin"></i>
+        <img v-else-if="tab.isHome" src="/CourseNeedMe.svg" alt="" />
         <img v-else-if="tab.favicon && !brokenFavicons.has(tab.favicon)" :src="tab.favicon" alt="" @error="onFaviconError(tab)" />
         <i v-else class="fa-solid fa-globe"></i>
       </span>
@@ -44,13 +45,18 @@ function onStripDoubleClick(event: MouseEvent): void {
       </button>
     </div>
 
-    <button class="icon-btn new-tab" title="新建标签页 (Ctrl+T)" @click="api.send('tabs.create')">
+    <button class="icon-btn new-tab" title="新建普通标签页 (Ctrl+T)" @click="api.send('tabs.create')">
       <i class="fa-solid fa-plus"></i>
+    </button>
+    <button class="icon-btn new-tab private-tab" title="新建无痕标签页 (Ctrl+Shift+N)" @click="api.send('tabs.private')">
+      <i class="fa-solid fa-user-secret"></i>
     </button>
   </div>
 </template>
 
 <style scoped>
+.incognito .tab-icon, .private-tab { color: #9671e3; }
+.tab.incognito.active { box-shadow: inset 0 3px #9671e3; }
 .tab-strip {
   display: flex;
   align-items: flex-end;

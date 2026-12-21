@@ -1,21 +1,26 @@
-## CourseNeedMe v1.0.2
+## CourseNeedMe v1.1.0
 
-### macOS 启动修复
+### 新功能
 
-- 修复 macOS 应用包签名不完整导致的启动失败。Apple 芯片和 Intel 版本都采用临时签名，构建时会验证签名完整性。应用未经 Apple 公证，首次打开时仍可能出现系统提示。
-- 增加 macOS 中英文语音测试，并验证中文视频下载后能从下载记录转为文字。
-- Windows 和 Linux 同步更新至 1.0.2，功能与 1.0.1 一致。四个平台均内置 FFmpeg 8.1.4 转写解码器。
+- 地址栏支持历史记录补全。点击右侧的历史记录按钮，可按时间、标题或网址筛选并清除记录。
+- 新增无痕标签页，使用独立的浏览会话。下载到磁盘的文件仍会保留。
+- 新增可选的本机密码保存与填充，可在设置中管理。无痕页不使用密码库。
+- 转写模型支持单独删除。删除当前模型后会自动选用其他已下载模型，已有转写记录会保留。
+- 更新应用图标，精简工具栏和转写提示。四个安装包均内置 FFmpeg 转写解码器。
 
 ### 选择安装包
 
-- Windows x64 请下载 `win-x64.exe`。
-- Linux x64 请下载 `linux-x86_64.AppImage` 并赋予执行权限。
-- macOS 的 Apple 芯片请下载 `mac-arm64.dmg`，Intel 芯片请下载 `mac-x64.dmg`。
+| 系统 | 直接下载 | 使用方法 |
+| --- | --- | --- |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
 ### 第一次转写
 
 1. 在「设置 → 转写模型」下载一款模型即可。中文课程推荐 SenseVoice，多语言可选 Whisper tiny / base / small / medium / large v3。安装包不含模型，未选择下载时不会自动获取。
-2. 设置顶部确认内置 FFmpeg 和所选模型均已就绪。
+2. 下载完成后，在视频列表点击「转为文字」，或在「转写」页选择本地文件。
 3. 复制全文可获得纯文本，TXT 带有每段开始时间，SRT 字幕包含起止时间。语音识别在本机运行，时间为分段估算。
 
 源码采用 MIT 许可。第三方组件和模型保留各自许可。请仅处理有权下载或转写的内容，不支持 DRM。安装包没有商业代码签名和 Apple 公证，系统可能提示未知发布者或阻止运行。可使用 SHA256SUMS.txt 核对文件完整性。

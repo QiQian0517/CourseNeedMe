@@ -18,14 +18,29 @@ extraResources:
     filter: ['ffmpeg', 'ffmpeg.exe', 'COPYING.LGPLv2.1']
 npmRebuild: false
 win:
+  extraResources:
+    - from: native/windows/bin/Release/net48
+      to: native
+      filter:
+        - "CourseNeedMe.Browser.exe*"
+        - "Microsoft.Web.WebView2.Core.dll"
+        - "Microsoft.Web.WebView2.WinForms.dll"
+        - "WebView2-*.txt"
+        - "**/WebView2Loader.dll"
+  icon: build/icon.ico
   target: nsis
 nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
   oneClick: false
   allowToChangeInstallationDirectory: true
 linux:
+  icon: src/renderer/public/icon.png
   target: AppImage
   category: AudioVideo
 mac:
   identity: "-"
+  icon: build/icon.icns
   target: dmg
   category: public.app-category.education

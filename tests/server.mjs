@@ -362,6 +362,13 @@ export async function startTestServer() {
     switch (path) {
       case '/':
         return html('测试站点首页', '<h1>测试站点首页</h1><p>这里没有任何视频。</p>')
+      case '/session':
+        return html('已登录', '<h1>欢迎回来</h1><a href="/logout">退出登录</a>')
+      case '/fixtures/login.html':
+        return html('本地登录测试', `<form method="post" action="/session">
+          <input id="account" autocomplete="username">
+          <input id="secret" type="password" autocomplete="current-password">
+          <button>登录</button></form>`)
       case '/fixtures/empty.html':
         return html('空白页', '<h1>空白页</h1><p>这个页面只有文字。</p>')
       case '/fixtures/direct.html':

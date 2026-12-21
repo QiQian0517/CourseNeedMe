@@ -171,8 +171,8 @@ export class HttpService {
   readonly session: Session
   readonly userAgent: string
 
-  constructor(private readonly browserSession: Session) {
-    this.session = session.fromPartition('vd-downloads')
+  constructor(readonly browserSession: Session, partition = 'vd-downloads') {
+    this.session = session.fromPartition(partition)
     this.userAgent = browserSession.getUserAgent().replace(/\s*Electron\/[\d.]+/i, '')
     this.session.webRequest.onBeforeSendHeaders((details, callback) => {
       try {
