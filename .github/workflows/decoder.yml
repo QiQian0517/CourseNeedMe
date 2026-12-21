@@ -1,0 +1,30 @@
+name: Build standalone FFmpeg
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  decoder:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: win-x64
+          - os: ubuntu-24.04
+            platform: linux-x64
+          - os: macos-15
+            platform: mac-arm64
+          - os: macos-15-intel
+            platform: mac-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: matrix.platform == 'win-x64'
+        run: sudo apt-get update -qq && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - run: bash scripts/build-decoder.sh ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: decoder-${{ matrix.platform }}
+          path: decoder/
