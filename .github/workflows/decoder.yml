@@ -1,5 +1,7 @@
 name: Build standalone FFmpeg
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -23,7 +25,13 @@ jobs:
           persist-credentials: false
       - if: matrix.platform == 'win-x64'
         run: sudo apt-get update -qq && sudo apt-get install -y gcc-mingw-w64-x86-64
-      - run: bash scripts/build-decoder.sh ${{ matrix.platform }}
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: decoder
+          key: ffmpeg-${{ matrix.platform }}-${{ hashFiles('scripts/build-decoder.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-decoder.sh ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4
         with:
           name: decoder-${{ matrix.platform }}

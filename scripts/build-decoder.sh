@@ -9,13 +9,13 @@ commit=b591b1fc0f69af869a2462963b96ef8aeeb456b6
 curl -fsSL --retry 4 "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/$commit" -o ffmpeg-8.1.4-source.tar.gz
 tar -xzf ffmpeg-8.1.4-source.tar.gz
 cd "FFmpeg-$commit"
-extra=()
+extra=(--disable-doc)
 exe=ffmpeg
 if [[ "$1" == win-x64 ]]; then
   extra+=(--enable-cross-compile --target-os=mingw32 --arch=x86_64 --cross-prefix=x86_64-w64-mingw32- --extra-ldflags=-static)
   exe=ffmpeg.exe
 fi
-./configure "${extra[@]}" --disable-autodetect --disable-network --disable-doc --disable-debug \
+./configure "${extra[@]}" --disable-autodetect --disable-network --disable-debug \
   --disable-x86asm --disable-everything --disable-ffplay --disable-ffprobe --disable-avdevice \
   --enable-ffmpeg --enable-static --disable-shared --enable-small --enable-protocol=file,pipe \
   --enable-demuxer=mov,mpegts,matroska,mp3,aac,wav,ogg,flac,avi,flv,asf,mpegps,ac3,eac3,amr,pcm_s16le \
