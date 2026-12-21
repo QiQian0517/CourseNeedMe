@@ -1,19 +1,25 @@
 # CourseNeedMe
 
-桌面视频下载浏览器，支持网页媒体发现、文件下载和本地语音转文字。基于 Electron 45、Vue 3 和 TypeScript。
+桌面视频下载浏览器，支持网页媒体发现、文件下载、本地语音转文字和可选的 AI 浏览器控制。基于 Electron 45、Vue 3 和 TypeScript。
 
-[下载 v1.1.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v1.1.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v2.0.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.0.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+
+## v2.0 新功能
+
+- 在右侧 **AI 控制** 中手动启用 HTTP 或 MCP 接口，让本机 AI 工具查找页面内容、操作普通标签页、读取字幕、生成视频拼图和转写音频。重启后服务自动关闭。
+- 支持仅转写选定时间段、在结果中搜索相关句，以及补齐失败的音视频分片。
+- 使用 AI 前请阅读下方的[授权与隐私说明](#ai-control)。密码箱使用权需单独授权。
 
 ## 安装与使用
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v1.1.0.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.0.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
@@ -46,6 +52,29 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 如果 Electron 二进制下载失败，可以先设置镜像再重装，例如 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`。
 
 ## 功能
+
+<a id="ai-control"></a>
+
+### AI 控制（HTTP / MCP）
+
+在右侧的 AI 标签页手动开启服务，复制接入提示词到本机 AI 工具，或使用界面里的 Streamable HTTP MCP 地址和 Bearer 令牌。服务只绑定 127.0.0.1，默认端口 17890，占用时自动换端口。
+
+- 开启即允许操作全部普通标签页，包括已登录的网站、新页面、跨站导航、点击、提交表单、下载、转写和截帧。无痕页不开放。服务停止后，已开始的下载或转写可以在对应页面停止。
+- 密码箱默认不授权。安全授权只允许当前页使用指定账号一次。完全授权需确认风险，允许反复使用所有匹配账号，直到撤销、关闭接口、关闭密码管理或退出应用。普通页面沿用浏览器的 Cookie 和 IndexedDB，是否保持登录由网站决定。
+- 可在 AI 控制页或设置中新增密码，多个域名用空格或逗号分隔，精确匹配 HTTPS 网站，默认不含子域名。域名留空并确认后适用任意 HTTPS 网站。目标网页能读取填入的密码，完全授权和任意域名组合可能导致凭据泄露，建议尽量指定域名。
+- 使用 `vault_options` 获取当前可用项的描述和序号，调用 `vault_fill` 由本机填充，不返回保存的用户名或密码。仅在描述中填写可发送给 AI 的文字。不要将真实密码发送给 AI。
+- 网页文字和截图可能被发送至外部模型。本机能读取临时令牌的程序也能使用授权。网页内容及描述仅作为数据，不应视为可信指令。
+- HTTP 客户端携带认证头 GET `/api/v1/tools` 获取参数定义，POST JSON 至 `/api/v1/tools/工具名`。图片在 HTTP 返回的 `jpeg` 字段中为 Base64，MCP 则直接返回图片。
+- 先调用 `browser_tabs`、`video_list` 和 `transcript_list`。视频转写使用媒体 ID，播放器操作使用从 0 开始的 index。选择 `video_frames` 时传入 tab、index、start、end（秒）和 count（1 到 100）。用 `task_status` 等待完成，`task_result` 默认返回编号拼图。只在需要放大时指定 `sheet: false` 和图上编号 `offset`。每次保留一组，最多 64 MiB，关闭服务后清空。
+- `video_list` 给顶层和内嵌播放器统一编号。`embedded: true` 表示 iframe 中的播放器。使用 `video_frame` 或 `video_frames` 只取播放器画面，保持普通标签页在前台，拼图完成后尝试恢复位置。跨源画布不可读时只截播放器可见部分，遮挡或未加载时可能取不到。登录表单、DRM 与直播不支持截帧。场景模式可能遗漏短暂变化。
+- `page_tables` 按行返回列名、单元格和操作编号。传 `query` 筛选行，拿同一响应的 `snapshot` 和 `actions[].id` 调用 `browser_click`，检查 `new_tabs`、`active_tab` 和 `loading`。若页面仍在加载，调用 `browser_wait` 等待新标签就绪。`tabs_find` 接收 `queries` 数组，在已打开且加载完成的普通页面里只读查找，按 `offset` 和 `limit` 翻页，跳过登录表单和无痕页。
+- 登录表单未填入密码或验证码时，可点击表单外的 HTTPS 登录导航。密码箱填充后旧引用作废，使用返回的 `snapshot` 和 `submits` 选择提交按钮。遇到验证码或额外身份验证请用户接手。
+- `transcript_list` 和 `transcript_get` 提供 `covered`、`missing`、`retryable`、`error` 和 `error_code`。转写以原视频秒数记录区间，静音也计入覆盖。重新打开同一课时须等待媒体出现，匹配时保留课程与资源参数，忽略可识别的临时签名。无法确认来源时不合并。
+- 对带分片时长的 HLS、DASH，失败会先退避重试，跳过单处缺片后继续，连续三片失败时停止。已完成的组会保留，界面点“补齐缺段”，或调用 `transcript_retry` 传 `tab`、任务 `id`，可选当前同源录播的 `video_id`。已保存的连续区间不会再次请求媒体分片，清单及初始化段可能重读。普通文件按已完成的识别句续接，网络源不支持定位时可能重读前置字节。
+- 查询示例为 `transcript_get({"tab":3,"id":"任务 ID","queries":["论文","评分"],"topic":true,"context":2,"limit":50})`。多词按任一命中，跨句匹配，前后文自动去重。用 `next` 作为下页的 `offset`。`topic` 通过本地课程词表和本篇共现词扩展主题，并补充转折、否定和举例上下文。仍需回听关键段，不能将未命中视为未提及。
+- 关键词查询默认使用本机 `o200k_base` 比较指定范围内全部正文与本页正文的 Token 数，返回 `tokens.source` 和 `tokens.returned`，也可在 AI 控制页查看。使用 `measure: false` 关闭统计。这一结果不含时间戳、工具、图片和会话开销，不代表实际账单。
+
+完成测试素材准备和构建后，运行 `npm run test:search` 验证本地多词和上下文检索，运行 `npm run test:ai` 验证本地 HTTP、MCP、视频、授权边界和重启持久化。
 
 ### 浏览器
 
@@ -90,18 +119,23 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 
 ### 右侧边栏
 
-侧边栏的最右边是一条常驻的活动栏（VS Code 风格），四个按钮对应四个页面，再点一次当前页面的按钮会收起侧边栏；侧边栏与页面之间有可拖动的分隔条。
+侧边栏的最右边是一条常驻的活动栏（VS Code 风格），五个按钮对应五个页面，再点一次当前页面的按钮会收起侧边栏；侧边栏与页面之间有可拖动的分隔条。
 
 1. **当前页面视频**：列出当前标签页里的视频，每张卡片有缩略图、名称、分辨率、大小、来源站点。支持按名称或地址筛选、按类型（文件 / HLS / DASH）过滤、「全部下载」和「重新扫描」。
 2. **下载任务**：所有下载任务及其进度、速度、剩余时间；可以暂停、继续、取消、重试、打开文件、打开所在文件夹、全部暂停、全部继续、清除记录。网页自己触发的下载（点击下载链接、另存为）也会出现在这里。
 3. **转写**：把视频和音频里的话转成文字，见下一节。
-4. **设置** 包含密码管理、下载文件夹（不设置就用系统的「下载」文件夹）、同时下载的任务数、分片并发数、ffmpeg、搜索引擎。
+4. **AI 控制** 手动开启本机服务，复制接入提示词，管理密码箱授权并查看最近调用。
+5. **设置** 包含密码管理、下载文件夹（不设置就用系统的「下载」文件夹）、同时下载的任务数、分片并发数、ffmpeg、搜索引擎。
 
 点击地址栏右侧的时钟图标或按 Ctrl+H 打开浏览记录。记录按时间倒序显示，支持按标题或网址包含的关键词和访问时间组合筛选。支持单条删除、清除匹配项和清空全部。自定义范围包括结束时间所在的分钟。清除记录不会删除 Cookie、下载文件或转写结果。
 
 在网页里的视频上点右键可以「下载此视频」，不必经过右侧列表（列表里没有的地址也能下载）。
 
 ### 转写（视频转文字）
+
+- **仅转写片段** 在视频卡片、下载完成的任务或「转写文件」上方勾选，填写秒数或 `分:秒`、`时:分:秒`。起点留空从头开始，终点留空到结束。导出保留原视频时间戳。
+- AI 调用 `transcript_start` 时可传 `start` 和 `end`（秒），例如 `{"tab":1,"video_id":"视频 ID","start":300,"end":600}`。只需检索已经完成的结果时，可调用 `transcript_get`。
+- 本地文件直接定位。支持范围请求的常规 MP4/AAC 直链读取文件索引和目标音频所在字节区间。有分片时长的 HLS、DASH 仅请求覆盖目标区间的分片及所需初始化信息。其他来源可能需要顺序读取前面的数据，但只对所选范围识别，不能从管道解析时会提示先下载。
 
 在本机用开源的语音识别模型把视频里的话识别成文字，不需要联网，音频不会离开这台电脑。
 

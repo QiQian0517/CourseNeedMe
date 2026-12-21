@@ -5,7 +5,9 @@ import { formatBytes, formatEta, formatSpeed } from '@shared/media'
 import SideHeader from './SideHeader.vue'
 import { checkTranscription, errorMessage, isActiveStatus, showTranscript, store, toast } from '../../store'
 
+import SpeechRangePicker, {readRange,type RangeDraft} from './SpeechRangePicker.vue'
 const api = window.api
+const ranges=ref<Record<number,RangeDraft>>({})
 
 type Filter = 'all' | 'active' | 'done' | 'failed'
 interface RowAction {
@@ -136,7 +138,7 @@ async function run(task: DownloadTask, action: RowAction): Promise<void> {
         return
       case 'transcribe': {
         if (!checkTranscription()) return
-        const job = await api.invoke('transcribe.startDownload', task.id)
+        const job = await api.invoke('transcribe.startDownload', task.id,readRange(ranges.value[task.id]))
         showTranscript(job.id)
         return
       }
@@ -230,6 +232,7 @@ async function clearFinished(): Promise<void> {
               </button>
             </span>
           </div>
+          <SpeechRangePicker v-if="task.status==='completed' && task.files[0] && MEDIA_FILE.test(task.files[0])" v-model="ranges[task.id]" />
         </div>
       </article>
 

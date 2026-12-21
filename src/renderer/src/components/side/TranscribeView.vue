@@ -5,7 +5,10 @@ import { formatBytes } from '@shared/media'
 import SideHeader from './SideHeader.vue'
 import { checkTranscription, errorMessage, showTranscript, store, toast, transcriptRequest } from '../../store'
 
+import SpeechRangePicker, {readRange,type RangeDraft} from './SpeechRangePicker.vue'
+import { searchTranscript } from '@shared/transcriptSearch'
 const api = window.api
+const rangeDraft=ref<RangeDraft>()
 
 const state = computed(() => store.transcribe)
 const isActive = (status: TranscribeStatus): boolean => status === 'waiting' || status === 'running'
@@ -27,6 +30,18 @@ const LANGUAGES: ReadonlyArray<{ id: TranscribeLanguage; label: string }> = [
 
 /** 正在查看的那条记录（带逐句内容）。 */
 const current = ref<TranscribeJob | null>(null)
+const search = ref('')
+const related = ref(true)
+const filtered=computed(()=>{
+  const segments=current.value?.segments??[]
+  if(!search.value.trim())return segments
+  return searchTranscript(segments,{
+    queries:search.value.trim().split(/[\s,，、]+/).slice(0,32),context:0,topic:related.value,
+    start:0,offset:0,limit:segments.length
+  }).part
+})
+watch(()=>current.value?.id,()=>{search.value=''})
+watch([search,related],()=>{if(listEl.value)listEl.value.scrollTop=0})
 const listEl = ref<HTMLElement | null>(null)
 /** 用户没有往上翻的时候，新内容出来自动滚到底部。 */
 let stickToBottom = true
@@ -187,7 +202,7 @@ async function selectLanguage(event: Event): Promise<void> {
 async function pickFile(): Promise<void> {
   try {
     if (!checkTranscription()) return
-    const job = await api.invoke('transcribe.pickFile')
+    const job = await api.invoke('transcribe.pickFile',readRange(rangeDraft.value))
     if (job) showTranscript(job.id)
   } catch (err) {
     toast('error', errorMessage(err))
@@ -258,6 +273,7 @@ async function exportAs(format: TranscriptFormat): Promise<void> {
           <option v-for="item in LANGUAGES" :key="item.id" :value="item.id">{{ item.label }}</option>
         </select>
       </label>
+      <SpeechRangePicker v-model="rangeDraft" />
       <p v-if="!selectedModel?.ready || !state.canDecode" class="note warning">
         <i class="fa-solid fa-circle-info"></i>
         {{ !selectedModel?.ready ? '请先在设置中下载所选模型。' : state.decoder ? '识别引擎未加载。' : '请先配置 FFmpeg。' }}
@@ -287,10 +303,16 @@ async function exportAs(format: TranscriptFormat): Promise<void> {
         </template>
       </div>
 
-      <div v-if="current.error" class="alert">
+      <div v-if="current.error || current.status==='cancelled'" class="alert">
         <i class="fa-solid fa-triangle-exclamation"></i>
-        <span>{{ current.error }}</span>
-        <button class="text-btn" @click="control('retry', current.id)">重试</button>
+        <span>{{ current.error || '转写已停止' }}
+          <template v-if="current.missing?.length">
+            · 已保留 {{ current.segments.length }} 句。待补
+            {{ current.missing.slice(0,3).map(s => clock(s.start)+'–'+(s.end==null?'结尾':clock(s.end))).join('、') }}
+            {{ current.missing.length>3?'等 '+current.missing.length+' 段':'' }}
+          </template>
+        </span>
+        <button class="text-btn" @click="control('retry', current.id)">{{ current.covered?.length?'补齐缺段':'重试' }}</button>
       </div>
 
       <div v-if="currentActive" class="live">
@@ -300,8 +322,13 @@ async function exportAs(format: TranscriptFormat): Promise<void> {
         <span class="live-text">{{ summary(current).text }}</span>
       </div>
 
+      <div v-if="current.segments.length" class="find-text">
+        <input type="search" v-model="search" maxlength="200" placeholder="搜索转写，多词用空格分隔" aria-label="搜索转写">
+        <label title="展开课程相关词，并保留转折和上下文"><input type="checkbox" v-model="related"> 相关句</label>
+      </div>
       <div ref="listEl" class="segments scroll-y" @scroll="onScroll">
-        <div v-for="(segment, index) in current.segments" :key="index" class="segment">
+        <div v-if="search.trim() && !filtered.length" class="empty">未找到匹配的句子</div>
+        <div v-for="(segment, index) in filtered" :key="index" class="segment">
           <span class="time">{{ clock(segment.start) }}</span>
           <span class="text">{{ segment.text }}</span>
         </div>
@@ -672,6 +699,9 @@ async function exportAs(format: TranscriptFormat): Promise<void> {
   font-size: 12px;
 }
 
+.find-text { display:flex; align-items:center; gap:8px; padding:8px 12px 0; color:var(--text-2); font-size:12px }
+.find-text input[type=search] { flex:1; min-width:0; padding:6px 8px; background:var(--panel-head-bg); border:1px solid var(--border); border-radius:6px; user-select:text; color:var(--text) }
+.find-text label { display:flex; align-items:center; white-space:nowrap; cursor:pointer }
 .segments {
   flex: 1;
   min-height: 0;

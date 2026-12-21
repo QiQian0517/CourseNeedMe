@@ -260,6 +260,7 @@ export function parseM3u8(text: string, playlistUrl: string): ParsedM3u8 {
       ref.keyUrl = keyRef.keyUrl
       ref.keyIv = hasExplicitIv ? keyRef.keyIv : sequenceIv(sequence + media.segments.length)
     }
+    if(pendingDuration>0)ref.seconds=pendingDuration
     media.segments.push(ref)
     media.totalDuration += pendingDuration
     pendingDuration = 0

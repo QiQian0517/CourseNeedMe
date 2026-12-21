@@ -1,21 +1,29 @@
-## CourseNeedMe v1.1.0
+## CourseNeedMe v2.0.0
 
-### 新功能
+### AI 控制与视频阅读
 
-- 地址栏支持历史记录补全。点击右侧的历史记录按钮，可按时间、标题或网址筛选并清除记录。
-- 新增无痕标签页，使用独立的浏览会话。下载到磁盘的文件仍会保留。
-- 新增可选的本机密码保存与填充，可在设置中管理。无痕页不使用密码库。
-- 转写模型支持单独删除。删除当前模型后会自动选用其他已下载模型，已有转写记录会保留。
-- 更新应用图标，精简工具栏和转写提示。四个安装包均内置 FFmpeg 转写解码器。
+- 在右侧「AI 控制」中手动开启本机 HTTP / MCP 服务，复制接入提示词即可连接本机 AI 工具。端口被占用时自动切换。
+- 支持浏览普通标签页、按行读取表格、跨标签查找、点击和输入。可以读取字幕、控制内嵌播放器、按时间或场景截帧，先看拼图，再取单帧。
+- 新增本机密码箱管理，支持多个域名与描述。AI 填充须单独授权，可选择单次或完全授权。
+
+### 片段转写与检索
+
+- 网页视频、下载记录和本地文件可直接指定转写区间，保留原视频时间戳。
+- 支持多关键词、相关句和上下文检索。AI 控制页显示筛选前后的正文 Token 数。
+- 有时间信息的 HLS、DASH 任务可保留已完成区间，失败后补齐缺段。四个安装包均内置 FFmpeg。
+
+### 授权与隐私
+
+AI 服务默认关闭，仅监听本机回环地址。开启后，获得令牌的程序可操作全部普通标签页，包括已登录的网站、提交表单和下载文件。无痕页不开放。网页内容及截图可能由所接入的 AI 工具发送给外部模型。请仅连接可信工具，不要分享令牌。密码填入后目标网站可以读取，建议限定域名并优先使用单次授权。
 
 ### 选择安装包
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.1.0/CourseNeedMe-1.1.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
 ### 第一次转写
 

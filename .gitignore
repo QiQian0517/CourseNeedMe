@@ -32,3 +32,4 @@ tests/fixtures/
 /native/windows/obj/
 passwords.sqlite*
 history.sqlite*
+ai-*.token

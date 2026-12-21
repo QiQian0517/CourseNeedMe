@@ -1,6 +1,7 @@
 /** HLS 与 DASH 共用的分段模型：下载引擎只认这个结构，不关心来源。 */
 
 export interface SegmentRef {
+  seconds?: number
   url: string
   /** "start-end" 形式的字节范围 */
   range?: string

@@ -7,7 +7,7 @@ export interface Rect {
   height: number
 }
 
-export type SidebarView = 'videos' | 'downloads' | 'transcribe' | 'history' | 'settings'
+export type SidebarView = 'videos' | 'downloads' | 'transcribe' | 'history' | 'ai' | 'settings'
 
 /* ---------------------------------- 标签页 ---------------------------------- */
 
@@ -179,7 +179,12 @@ export interface TranscribeSegment {
 }
 
 /** 列表里的一条转写记录；不带逐句内容，打开时再取。 */
+export interface SpeechRange { start: number; end?: number }
 export interface TranscribeJobInfo {
+  covered?: Required<SpeechRange>[]
+  missing?: SpeechRange[]
+  retryable?: boolean
+  range?: SpeechRange
   id: string
   title: string
   /** 来源地址或本地文件路径 */
@@ -274,7 +279,27 @@ export const IPC = {
 } as const
 
 /** 渲染进程 → 主进程，需要返回值（ipcRenderer.invoke）。 */
+export interface ManualPassword {
+  domains: string
+  username: string
+  password: string
+  description: string
+  confirmAny: boolean
+}
+export interface AiState {
+  tokens?:{encoding:string;source:number;returned:number}
+  url: string
+  prompt: string
+  fullVault: boolean
+  oneTimeTab: number | null
+  last: string
+  recent: string[]
+}
+export type AiAction = 'start' | 'stop' | 'vault' | 'fullVault' | 'resetVault'
 export interface InvokeApi {
+  'ai.state': { args: []; result: AiState }
+  'ai.change': { args: [action: AiAction, id?: number, value?: number]; result: AiState }
+  'ai.accounts': { args: []; result: { id: number; username: string; description: string; wildcard: boolean }[] }
   'app.checkUpdate': { args: []; result: string | null }
   'history.suggest': { args: [query: string]; result: HistoryEntry[] }
   'browser.nativeMode': { args: []; result: 'webview2' | 'system' }
@@ -284,7 +309,8 @@ export interface InvokeApi {
   'password.prepare': { args: [origin: string, username: string, password: string]; result: void }
   'password.site': { args: []; result: { origin: string; saved: boolean } | null }
   'password.save': { args: [origin: string, username: string, password: string]; result: void }
-  'password.list': { args: []; result: Array<{ id: number; origin: string; username: string }> }
+  'password.list': { args: []; result: Array<{ id: number; origin: string; username: string; description: string }> }
+  'password.add': { args: [record: ManualPassword]; result: void }
   'password.remove': { args: [id: number]; result: void }
   'history.list': { args: []; result: HistoryEntry[] }
   'history.clear': { args: [ids: number[]]; result: void }
@@ -303,11 +329,11 @@ export interface InvokeApi {
   'settings.openDir': { args: []; result: void }
   'shell.openExternal': { args: [url: string]; result: void }
   /** 把当前页面列表里的一个视频转成文字；不保存视频文件 */
-  'transcribe.startVideo': { args: [videoId: string]; result: TranscribeJobInfo }
-  'transcribe.startFile': { args: [path: string]; result: TranscribeJobInfo }
+  'transcribe.startVideo': { args: [videoId: string, range?: SpeechRange]; result: TranscribeJobInfo }
+  'transcribe.startFile': { args: [path: string, range?: SpeechRange]; result: TranscribeJobInfo }
   /** 转写一个已经下载好的文件 */
-  'transcribe.startDownload': { args: [downloadId: number]; result: TranscribeJobInfo }
-  'transcribe.pickFile': { args: []; result: TranscribeJobInfo | null }
+  'transcribe.startDownload': { args: [downloadId: number, range?: SpeechRange]; result: TranscribeJobInfo }
+  'transcribe.pickFile': { args: [range?: SpeechRange]; result: TranscribeJobInfo | null }
   'transcribe.load': { args: [id: string]; result: TranscribeJob | null }
   'transcribe.control': { args: [action: TranscribeAction, id: string]; result: void }
   'transcribe.clearFinished': { args: []; result: void }
@@ -340,6 +366,7 @@ export interface SendApi {
 
 /** 主进程 → 渲染进程的事件。 */
 export interface EventApi {
+  'ai': AiState
   tabs: TabsState
   videos: VideoListState
   downloads: DownloadTask[]

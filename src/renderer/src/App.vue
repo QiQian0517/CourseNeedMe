@@ -7,6 +7,7 @@ import StatusBar from './components/StatusBar.vue'
 import TabStrip from './components/TabStrip.vue'
 import Toolbar from './components/Toolbar.vue'
 import DownloadsView from './components/side/DownloadsView.vue'
+import AiView from './components/side/AiView.vue'
 import HistoryView from './components/side/HistoryView.vue'
 import SettingsView from './components/side/SettingsView.vue'
 import TranscribeView from './components/side/TranscribeView.vue'
@@ -84,6 +85,7 @@ function endDrag(): void {
           <DownloadsView v-else-if="store.view === 'downloads'" />
           <TranscribeView v-else-if="store.view === 'transcribe'" />
           <HistoryView v-else-if="store.view === 'history'" />
+          <AiView v-else-if="store.view === 'ai'" />
           <SettingsView v-else />
         </aside>
       </template>

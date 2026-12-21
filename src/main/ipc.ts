@@ -1,4 +1,5 @@
 import { nativeMode, openNative } from './nativeBrowser'
+import { Automation } from './automation/service'
 import { Passwords } from './passwords'
 import { installDecoder } from './downloads/decoder'
 import { checkUpdate } from './update'
@@ -61,7 +62,12 @@ export function registerIpc(deps: IpcDeps): void {
   }
 
   const passwords = new Passwords(browser, settings, deps.broadcastSettings)
+  const ai = new Automation(deps, passwords)
+  app.on('before-quit', () => ai.stop())
   const invokeHandlers: InvokeHandlers = {
+    'ai.state': () => ai.state(),
+    'ai.change': (_, action, id, value) => ai.change(action, id, value),
+    'ai.accounts': () => ai.accounts(),
     'password.prepare': (_event, origin, username, password) => passwords.save(origin, username, password, true),
     'browser.nativeMode': () => nativeMode(),
     'browser.openNative': (_event, id, origin) => openNative(browser, id, origin),
@@ -69,7 +75,11 @@ export function registerIpc(deps: IpcDeps): void {
     'password.dismiss': (_event, id) => passwords.dismiss(id),
     'password.site': () => passwords.site(),
     'password.list': () => passwords.list(),
-    'password.remove': (_event, id) => passwords.remove(id),
+    'password.add': (_, record) => passwords.add(record),
+    'password.remove': (_event, id) => {
+      passwords.remove(id)
+      ai.accountRemoved(id)
+    },
     'password.save': (_event, origin, username, password) => passwords.save(origin, username, password),
     'app.checkUpdate': () => checkUpdate(app.getVersion(), net.fetch.bind(net)),
     'history.suggest': (_event, query) => {
@@ -121,7 +131,10 @@ export function registerIpc(deps: IpcDeps): void {
     'settings.update': async (_event, patch) => {
       const wasEnabled = settings.get().passwordManagerEnabled
       const next = settings.update(patch as Record<string, unknown>)
-      if (next.passwordManagerEnabled !== wasEnabled) passwords.reset()
+      if (next.passwordManagerEnabled !== wasEnabled) {
+        ai.resetVault()
+        passwords.reset()
+      }
       deps.broadcastSettings()
       // ffmpeg 路径变了就重新探测，探测结果通过 ffmpeg 事件推送，这里不阻塞设置的返回。
       if (patch && typeof patch === 'object' && 'ffmpegPath' in patch) {
@@ -171,30 +184,30 @@ export function registerIpc(deps: IpcDeps): void {
 
     /* --------------------------------- 转写 -------------------------------- */
 
-    'transcribe.startVideo': (_event, videoId) => {
+    'transcribe.startVideo': (_event, videoId, range) => {
       const wcId = activeWcId()
       const entry = typeof videoId === 'string' ? registry.get(wcId, videoId) : undefined
       if (!entry) throw new Error('该视频已不在当前页面中，请刷新列表后重试')
-      return deps.transcribe.startVideo(registry.toItem(entry), browser.urlOf(wcId), browser.privateHttpFor(wcId))
+      return deps.transcribe.startVideo(registry.toItem(entry), browser.urlOf(wcId), browser.privateHttpFor(wcId), range)
     },
 
-    'transcribe.startFile': (_event, path) => deps.transcribe.startFile(String(path)),
+    'transcribe.startFile': (_event, path, range) => deps.transcribe.startFile(String(path), range),
 
-    'transcribe.startDownload': (_event, id) => {
+    'transcribe.startDownload': (_event, id, range) => {
       const task = downloads.list().find((item) => item.id === Number(id))
       const file = task?.files[0]
       if (!task || task.status !== 'completed' || !file) throw new Error('这个下载还没有完成，没法转写')
-      return deps.transcribe.startFile(file)
+      return deps.transcribe.startFile(file,range)
     },
 
-    'transcribe.pickFile': async (event) => {
+    'transcribe.pickFile': async (event,range) => {
       const { canceled, filePaths } = await pickFile(event, {
         title: '选择要转写的视频或音频',
         properties: ['openFile'],
         filters: [{ name: '视频和音频', extensions: MEDIA_EXTENSIONS }]
       })
       if (canceled || !filePaths[0]) return null
-      return deps.transcribe.startFile(filePaths[0])
+      return deps.transcribe.startFile(filePaths[0],range)
     },
 
     'transcribe.load': (_event, id) => deps.transcribe.load(String(id)),

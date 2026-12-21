@@ -1,6 +1,8 @@
 // 冒烟测试用的本地站点：两个源（页面源 A、媒体源 B），覆盖直链、纯链接、动态插入、跨域、HLS、DASH 等场景。
 import { createCipheriv, createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import ffmpeg from 'ffmpeg-static'
 import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, join, resolve } from 'node:path'
@@ -86,6 +88,7 @@ function page(title, body, extraHead = '') {
 }
 
 export async function startTestServer() {
+  let brokenRequests=0
   const [sample, flower] = await Promise.all([
     readFile(join(fixtures, 'media/sample.mp4')),
     readFile(join(fixtures, 'media/flower.mp4')),
@@ -139,7 +142,22 @@ export async function startTestServer() {
   const hasSpeech = Object.values(asrFiles).every(Boolean)
   // TS 按字节平均切成 4 片；fMP4 切成「初始化段 + 4 个媒体段」。拼回来都是原文件。
   const tsParts = (name) => splitEvenly(asrFiles[name], 4)
+  // 真正的 fMP4 分片必须以 moof 开头；均分字节无法单独解码中间片段。
+  const audioFragments = () => {
+    const data=execFileSync(ffmpeg,['-v','error','-i',join(fixtures,'asr','audio.mp4'),'-c','copy',
+      '-movflags','empty_moov+default_base_moof','-frag_duration','3500000','-f','mp4','pipe:1'],{windowsHide:true})
+    const offsets=[]
+    for(let i=0;i+8<=data.length;){
+      const size=data.readUInt32BE(i)
+      if(size<8)throw Error('音轨测试分片无效')
+      if(data.toString('ascii',i+4,i+8)==='moof')offsets.push(i)
+      i+=size
+    }
+    return {init:data.subarray(0,offsets[0]),segments:offsets.map((offset,i)=>data.subarray(offset,offsets[i+1]))}
+  }
+  let audioParts
   const fmp4Parts = (name) => {
+    if(name==='audio.mp4')return audioParts??=audioFragments()
     const { init, media } = splitFmp4(asrFiles[name])
     return { init, segments: splitEvenly(media, 4) }
   }
@@ -364,6 +382,16 @@ export async function startTestServer() {
         return html('测试站点首页', '<h1>测试站点首页</h1><p>这里没有任何视频。</p>')
       case '/session':
         return html('已登录', '<h1>欢迎回来</h1><a href="/logout">退出登录</a>')
+      case '/fixtures/ai.html':
+        return html('本机课程样例', `<main><h1>课程样例</h1><p>第一节 运动与画面</p>
+          <input placeholder="课程名"><button onclick="document.querySelector('p').textContent='已选择 '+document.querySelector('input').value">选择课程</button>
+          <video width="560" muted preload="auto" src="${b}/media/sample.mp4"></video>
+          <a href="${b}/asr/lecture-faststart.mp4">课堂录音</a>
+          <a href="${b}/fixtures/asr-hls/interrupted/index.m3u8">分片测试</a>
+          <table><tr><th>课程</th><th>操作</th></tr>
+          <tr><td>历史课</td><td><a href="/fixtures/links.html">观看</a></td></tr>
+          <tr><td>新课程</td><td><a target="_blank" href="/fixtures/empty.html">观看</a></td></tr></table>
+          <iframe width="420" height="260" src="${b}/fixtures/ai-player.html"></iframe></main>`)
       case '/fixtures/login.html':
         return html('本地登录测试', `<form method="post" action="/session">
           <input id="account" autocomplete="username">
@@ -558,6 +586,9 @@ export async function startTestServer() {
     }[path]
     if (media) return serveMedia(req, res, media[0], req.url, media[1])
     if (path === '/media/poster.png') return send(req, res, poster, { type: MIME['.png'], headers: CORS })
+    if(path==='/fixtures/ai-player.html'){
+      return send(req,res,Buffer.from(page('embedded','<video width="390" preload="auto" muted src="/media/sample.mp4?iframe=ai"></video>')),{type:MIME['.html']})
+    }
     if (path === '/fixtures/frame.html') {
       // preload="none"：浏览器不会请求这个视频，只能靠注入脚本读 DOM 才能发现它。
       // 地址带上一个查询参数，避免与 links.html 里指向同一文件的链接合并成一条。
@@ -594,6 +625,11 @@ export async function startTestServer() {
       }
       const [, variant, file] = /^\/fixtures\/asr-hls\/([^/]+)\/(.+)$/.exec(path) ?? []
       const numbered = /^seg(\d+)\.ts$/.exec(file ?? '')
+      if(variant==='interrupted'){
+        if(file==='index.m3u8')return playlist(['#EXTM3U','#EXT-X-TARGETDURATION:14',...[0,1,2].flatMap(i=>['#EXTINF:13.68,','seg'+i+'.ts']),'#EXT-X-ENDLIST'])
+        if(file==='seg1.ts'&&brokenRequests++<3)return send(req,res,Buffer.from('temporary'),{status:500,headers:CORS})
+        if(numbered)return segment(req,res,Buffer.concat(tsParts('lecture-low.ts')),MIME['.ts'])
+      }
       if (variant === 'low' || variant === 'high') {
         const parts = tsParts(`lecture-${variant}.ts`)
         if (file === 'index.m3u8') {

@@ -170,6 +170,11 @@ export class Browser {
     return this.win
   }
 
+  ordinaryTab(id: number) {
+    const tab = this.tabs.get(id)
+    return tab && !tab.incognito && !tab.failedUrl && !tab.wc.isDestroyed() ? tab : null
+  }
+
   get activeTab(): Tab | null {
     return this.activeId == null ? null : (this.tabs.get(this.activeId) ?? null)
   }

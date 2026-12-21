@@ -25,7 +25,7 @@ const NUMERIC_RANGE: Partial<Record<keyof Settings, [number, number]>> = {
 
 const ENUM_VALUES: Partial<Record<keyof Settings, readonly string[]>> = {
   searchEngine: ['bing', 'baidu', 'google', 'duckduckgo'],
-  activeView: ['videos', 'downloads', 'transcribe', 'history', 'settings']
+  activeView: ['videos', 'downloads', 'transcribe', 'history', 'ai', 'settings']
 }
 
 export class SettingsStore {

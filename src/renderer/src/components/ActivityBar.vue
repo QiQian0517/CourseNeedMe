@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AiMark from './AiMark.vue'
 import { computed } from 'vue'
 import type { SidebarView } from '@shared/types'
 import { activeDownloads, activeTranscriptions, setSidebarOpen, setView, store } from '../store'
@@ -7,6 +8,7 @@ const ITEMS: ReadonlyArray<{ id: SidebarView; icon: string; label: string }> = [
   { id: 'videos', icon: 'fa-photo-film', label: '当前页面视频' },
   { id: 'downloads', icon: 'fa-download', label: '下载任务' },
   { id: 'transcribe', icon: 'fa-closed-captioning', label: '转写' },
+  { id: 'ai', icon: '', label: 'AI 控制' },
   { id: 'settings', icon: 'fa-gear', label: '设置' }
 ]
 
@@ -17,6 +19,7 @@ const counts = computed(
     downloads: activeDownloads.value.length,
     transcribe: activeTranscriptions.value.length,
     history: 0,
+    ai: 0,
     settings: 0
   })
 )
@@ -38,7 +41,8 @@ function badgeOf(id: SidebarView): string | null {
       :aria-label="item.label"
       @click="setView(item.id)"
     >
-      <i class="fa-solid" :class="item.icon"></i>
+      <AiMark v-if="item.id === 'ai'" />
+      <i v-else class="fa-solid" :class="item.icon"></i>
       <span v-if="badgeOf(item.id)" class="badge">{{ badgeOf(item.id) }}</span>
     </button>
 

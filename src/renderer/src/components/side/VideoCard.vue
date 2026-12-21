@@ -5,7 +5,9 @@ import { FILE_NAME_MAX, formatBytes, formatClock, formatSpeed, hostOf } from '@s
 import { checkTranscription, errorMessage, setView, showTranscript, store, taskForVideo, toast, transcriptionForVideo } from '../../store'
 
 const props = defineProps<{ item: VideoItem }>()
+import SpeechRangePicker, {readRange,type RangeDraft} from './SpeechRangePicker.vue'
 const api = window.api
+const rangeDraft=ref<RangeDraft>()
 
 /* ---------------------------------- 下载 ---------------------------------- */
 
@@ -50,7 +52,7 @@ const transcribeTitle = computed((): string => {
 async function transcribe(): Promise<void> {
   try {
     if (!checkTranscription()) return
-    const job = await api.invoke('transcribe.startVideo', props.item.id)
+    const job = await api.invoke('transcribe.startVideo', props.item.id,readRange(rangeDraft.value))
     showTranscript(job.id)
   } catch (err) {
     toast('error', errorMessage(err))
@@ -238,6 +240,7 @@ async function resetName(): Promise<void> {
         <span>{{ note.text }}</span>
       </p>
 
+      <SpeechRangePicker v-if="!item.drm" v-model="rangeDraft" />
       <div class="actions">
         <button class="btn btn-primary" :disabled="!downloadable" :title="downloadTitle" @click="download">
           <i class="fa-solid fa-download"></i>

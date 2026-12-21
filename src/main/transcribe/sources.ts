@@ -7,7 +7,8 @@
  */
 import { createReadStream, promises as fs } from 'node:fs'
 import type { Readable } from 'node:stream'
-import type { VideoKind } from '../../shared/types'
+import { mp4Range } from './mp4Range'
+import type { SpeechRange, VideoKind } from '../../shared/types'
 import { decryptAes128 } from '../downloads/engines'
 import { HttpError, HttpService, readAll, type Headers } from '../http'
 import type { SegmentRef, StreamPlan, StreamTrack } from '../stream/plan'
@@ -19,6 +20,7 @@ export type DecoderFormat = 'mpegts' | 'mp4' | 'aac' | null
 
 /** 一个转写来源：网页上的视频，或本地文件。 */
 export interface SourceInput {
+  range?: SpeechRange
   /** 视频在清单里的类型；local 表示本地文件 */
   kind: VideoKind | 'local'
   /** 视频地址，或本地文件的路径 */
@@ -28,7 +30,16 @@ export interface SourceInput {
   duration: number | null
 }
 
+export type Interval = Required<SpeechRange>
 export interface ByteSource {
+  batches?: (
+    signal: AbortSignal,
+    covered: Interval[]
+  ) => AsyncIterable<{ source: ByteSource; span: Interval } | { error: unknown; span: Interval }>
+  bounds?: Interval
+  range?: SpeechRange
+  startAt?: number
+  seekFile?: string
   format: DecoderFormat
   /** 音频总时长（秒）；不知道时为 null */
   duration: number | null
@@ -68,9 +79,32 @@ export function formatOf(track: StreamTrack): DecoderFormat {
   return null
 }
 
-export async function createSource(input: SourceInput, http: HttpService): Promise<ByteSource> {
-  if (input.kind === 'local') return fileSource(input.url, input.duration)
-  if (input.kind === 'file' || input.kind === 'segment') return httpSource(input, http)
+export async function createSource(
+  input: SourceInput,
+  http: HttpService,
+  signal: AbortSignal = new AbortController().signal
+): Promise<ByteSource> {
+  if (input.kind === 'local') {
+    const source = fileSource(input.url, input.duration)
+    if (input.range) {
+      source.range = input.range
+      source.seekFile = input.url
+    }
+    return source
+  }
+  if (input.kind === 'file' || input.kind === 'segment') {
+    if (input.range && input.kind === 'file') {
+      try {
+        const selected = await mp4Range(input, http, signal)
+        if (selected) return selected
+      } catch {
+        if (signal.aborted) throw aborted()
+      }
+    }
+    const source = httpSource(input, http)
+    source.range = input.range
+    return source
+  }
   return streamSource(input, http)
 }
 
@@ -119,13 +153,21 @@ function httpSource(input: SourceInput, http: HttpService): ByteSource {
       }
       const length = Number(contentLength(res.headers))
       if (length > 0) total = length
-      for await (const piece of withIdleTimeout(res.body as unknown as Readable, () => res.request.abort())) {
+      const cancel = () => res.request.abort()
+      res.body.on('error', () => {})
+      signal.addEventListener('abort', cancel, { once: true })
+      try {
         if (signal.aborted) {
-          res.request.abort()
+          cancel()
           throw aborted()
         }
-        yield piece as Buffer
-        consumed += piece.length
+        for await (const piece of withIdleTimeout(res.body as unknown as Readable, cancel)) {
+          if (signal.aborted) throw aborted()
+          yield piece as Buffer
+          consumed += piece.length
+        }
+      } finally {
+        signal.removeEventListener('abort', cancel)
       }
     }
   }
@@ -172,10 +214,93 @@ async function streamSource(input: SourceInput, http: HttpService): Promise<Byte
   // 音视频分开的流只读音轨；合在一起的只能整份读。
   const track = plan.tracks.find((item) => item.role === 'audio') ?? plan.tracks[0]
   if (!track) throw new HttpError('这个视频里找不到可以读取的音轨', 'ERR_NO_TRACKS')
-  const refs = [...track.init, ...track.segments]
+  const range = input.range
+  let startAt = 0
+  let segments = track.segments
+  if (range && segments.every((s) => s.seconds != null && s.seconds > 0)) {
+    let cursor = 0
+    segments = segments.filter((s) => {
+      const start = cursor
+      cursor += s.seconds!
+      if (cursor <= range.start) startAt = cursor
+      return cursor > range.start && start < (range.end ?? Infinity)
+    })
+    if (!segments.length) throw Error('所选范围内没有音频分片')
+  }
+  const timed = segments.every((s) => Number.isFinite(s.seconds) && s.seconds! > 0)
+  const bounds = {
+    start: range?.start ?? 0,
+    end: Math.min(
+      range?.end ?? Infinity,
+      segments.reduce((t, s) => t + (s.seconds ?? 0), startAt)
+    )
+  }
+  const refs = [...track.init, ...segments]
   const reader = new SegmentReader(http, referer, track.ext === 'ts')
   let consumed = 0
   return {
+    range,
+    startAt,
+    bounds: timed ? bounds : undefined,
+    batches: timed
+      ? async function* (signal, covered) {
+          // 只缓存一小组连续分片。遇到缺片先处理前一组，下一组从真实时间戳开始。
+          const init: Buffer[] = []
+          let pos = startAt,
+            base = startAt,
+            bytes = 0,
+            parts: Buffer[] = []
+          function batch(end: number) {
+            const data = parts
+            const span = { start: Math.max(bounds.start, base), end: Math.min(bounds.end, end) }
+            const source: ByteSource = {
+              range: span,
+              startAt: base,
+              format: formatOf(track),
+              duration: span.end - span.start,
+              total: data.length,
+              consumed: 0,
+              async *open(abort) {
+                for (const buf of [...init, ...data]) {
+                  if (abort.aborted) throw aborted()
+                  yield buf
+                }
+              }
+            }
+            parts = []
+            bytes = 0
+            return { source, span }
+          }
+          let failures = 0
+          for (const seg of segments) {
+            if (signal.aborted) throw aborted()
+            const begin = pos
+            pos += seg.seconds!
+            const span = { start: Math.max(bounds.start, begin), end: Math.min(bounds.end, pos) }
+            if (covered.some((c) => c.start <= span.start + 0.00001 && c.end >= span.end - 0.00001)) {
+              if (parts.length) yield batch(begin)
+              continue
+            }
+            if (!init.length) for (const ref of track.init) init.push(await reader.read(ref, signal))
+            let buf: Buffer
+            try {
+              buf = await reader.read(seg, signal)
+              failures = 0
+            } catch (error) {
+              if (signal.aborted) throw aborted()
+              if (parts.length) yield batch(begin)
+              yield { error, span }
+              if (++failures >= 3) return
+              continue
+            }
+            if (!parts.length) base = begin
+            parts.push(buf)
+            bytes += buf.length
+            if (bytes >= 32 * 1024 * 1024 || pos - base >= 45) yield batch(pos)
+          }
+          if (parts.length) yield batch(pos)
+        }
+      : undefined,
     format: formatOf(track),
     duration: input.duration ?? plan.duration,
     total: refs.length,
@@ -220,7 +345,7 @@ class SegmentReader {
       } catch (err) {
         if (signal.aborted) throw aborted()
         lastError = err
-        if (attempt < 3) await sleep(400 * attempt)
+        if (attempt < 3) await sleep(500 * 2 ** (attempt - 1))
       }
     }
     throw lastError
@@ -229,7 +354,11 @@ class SegmentReader {
   private async once(ref: SegmentRef): Promise<Buffer> {
     let data: Buffer
     if (ref.range) {
-      const res = await this.http.open(ref.url, { referer: this.referer, headers: { Range: ref.range }, timeoutMs: 30000 })
+      const res = await this.http.open(ref.url, {
+        referer: this.referer,
+        headers: { Range: ref.range },
+        timeoutMs: 30000
+      })
       if (res.status === 206) {
         data = await readAll(res, { idleTimeoutMs: 60000 })
       } else {
@@ -237,7 +366,14 @@ class SegmentReader {
         data = sliceRange(await this.whole(ref.url), ref.range)
       }
     } else {
-      data = (await this.http.get(ref.url, { referer: this.referer, timeoutMs: 30000, idleTimeoutMs: 60000, maxBytes: 1024 * 1024 * 1024 })).buffer
+      data = (
+        await this.http.get(ref.url, {
+          referer: this.referer,
+          timeoutMs: 30000,
+          idleTimeoutMs: 60000,
+          maxBytes: 1024 * 1024 * 1024
+        })
+      ).buffer
     }
     if (ref.keyUrl) data = decryptAes128(data, await this.key(ref.keyUrl), ref.keyIv, this.isTs)
     return data
@@ -246,7 +382,9 @@ class SegmentReader {
   private key(url: string): Promise<Buffer> {
     let pending = this.keys.get(url)
     if (!pending) {
-      pending = this.http.get(url, { referer: this.referer, maxBytes: 1024, timeoutMs: 30000 }).then((res) => res.buffer)
+      pending = this.http
+        .get(url, { referer: this.referer, maxBytes: 1024, timeoutMs: 30000 })
+        .then((res) => res.buffer)
       this.keys.set(url, pending)
       // 取失败的密钥不留在缓存里，下一个分片会再试。
       void pending.catch(() => this.keys.delete(url))

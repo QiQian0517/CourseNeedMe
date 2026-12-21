@@ -420,6 +420,162 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     return `视图 ${Math.round(bounds.width)}×${Math.round(bounds.height)}`
   })
 
+  if (!app.isPackaged && process.env.VD_AI_FIXTURE === '1' && /^http:\/\/127\.0\.0\.1:\d+$/.test(A) &&
+      app.getPath('userData') === join(outDir, 'userdata')) {
+    await step('AI 控制：本机客户端与授权边界', async () => {
+      const wc=activeWc()!
+      await open(A + '/fixtures/ai.html')
+      const storage=await wc.executeJavaScript(`(async()=>{
+        const db=await new Promise((ok,no)=>{
+          const req=indexedDB.open('ai-fixture',1)
+          req.onupgradeneeded=()=>req.result.createObjectStore('demo')
+          req.onsuccess=()=>ok(req.result)
+          req.onerror=()=>no(req.error)
+        })
+        const tx=db.transaction('demo','readwrite'), store=tx.objectStore('demo')
+        const result=await new Promise(ok=>{
+          const req=store.get('example')
+          req.onsuccess=()=>{store.put('kept','example');ok(req.result)}
+        })
+        await new Promise(ok=>tx.oncomplete=ok)
+        db.close()
+        const state={db:result==='kept',cookie:document.cookie.includes('ai-fixture=yes'),session:!!sessionStorage.getItem('fixture')}
+        document.cookie='ai-fixture=yes; Max-Age=600; Path=/; SameSite=Strict'
+        sessionStorage.setItem('fixture','tab')
+        return state
+      })()`)
+      await wc.session.cookies.flushStore()
+      wc.session.flushStorageData()
+      const state=()=>ui("window.api.invoke('ai.state')")
+      assert(!(await state()).url,'AI 启动时必须关闭')
+      const entries=()=>ui("document.querySelectorAll('.vault-manager .vault-entry').length")
+      if(process.env.VD_AI_REOPEN){
+        assert(storage.db&&storage.cookie&&!storage.session,'持久化和标签会话边界')
+        browser.send('show-view','ai')
+        const afterDelete=process.env.VD_AI_REOPEN==='2'
+        await waitFor(async()=>await entries()===(afterDelete?2:3),5000,'重启后显示已保存的条目')
+        const hasWildcard=()=>ui("Array.from(document.querySelectorAll('.vault-entry')).some(el=>el.textContent.includes('wild-user'))")
+        if(afterDelete){
+          assert(!(await hasWildcard()),'已删除的条目重启后不再出现')
+          return '再次重启后删除仍有效，其他密码保留'
+        }
+        assert(await hasWildcard(),'重启后新建密码仍在')
+        assert(!(await text('.vault-manager')).includes('wild-secret'),'不能显示明文密码')
+        await click('.vault-manager .remove-login')
+        await click('.vault-manager .cancel-forget')
+        assert(await entries()===3,'取消不应删除')
+        await click('.vault-manager .remove-login')
+        await click('.vault-manager .forget')
+        await waitFor(async()=>await entries()===2 && !(await hasWildcard()),5000,'删除密码立即更新')
+        browser.send('show-view','settings')
+        await waitFor(async()=>await has('.settings-view') && await entries()===2,5000,'设置与 AI 列表同步')
+        return '重启后 Cookie、IndexedDB 和密码保留，取消及确认删除生效，两个入口一致'
+      }
+      browser.send('show-view','ai')
+      await waitFor(()=>has('.ai-view .toggle'),5000,'AI 控制页')
+      await click('.ai-view .toggle')
+      try{
+        await waitFor(async()=>!!(await state()).url,6000,'本地接口启动')
+        const ai=await state()
+        assert(!ai.fullVault&&ai.oneTimeTab===null,'默认不授权密码箱')
+        const file=(await fs.readdir(app.getPath('userData'))).find(n=>/^ai-[a-f0-9]+\.token$/.test(n))!
+        const secret=await fs.readFile(join(app.getPath('userData'),file),'utf8')
+        assert(ai.prompt.includes(file)&&!ai.prompt.includes(secret),'提示词不得含令牌')
+        assert(!ai.url.endsWith(':17890')&&ai.prompt.includes(ai.url+'/api/v1/tools'),'冲突时端口与提示词同步')
+        assert((await text('.ai-view .prompt'))===ai.prompt && (await text('.ai-view code'))===ai.url+'/mcp','界面与 MCP 地址一致')
+        await ui("Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async value=>{window.testCopy=value}})")
+        await click('.copy-prompt')
+        assert(await ui('window.testCopy')===ai.prompt,'复制使用最新提示词')
+        await ui("delete navigator.clipboard.writeText;delete window.testCopy")
+        const request=(name:string,args:object)=>fetch(ai.url+'/api/v1/tools/'+name,{method:'POST',
+          headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(args)})
+        const tab=browser.activeTab!.id
+        assert((await request('browser_scroll',{tab,pixels:3})).status===200,'无需另行授权操作')
+        assert((await fetch(ai.url+'/api/v1/tools')).status===401,'未认证请求拒绝')
+        assert((await fetch(ai.url+'/api/v1/tools',{headers:{Origin:'https://example.org',Authorization:'Bearer '+secret}})).status===403,'拒绝网页请求')
+        assert(!(await has('.allow-actions,.ai-view .grant')),'无需单项授权')
+        const hidden=browser.newTab(undefined,{incognito:true,active:false})
+        const normal=browser.newTab(A+'/fixtures/empty.html',{active:false})
+        const list=await (await request('browser_tabs',{})).json() as {id:number}[]
+        assert(list.some(t=>t.id===normal.id)&&!list.some(t=>t.id===hidden.id),'自动列出所有普通标签，排除无痕页')
+        browser.closeTab(hidden.id)
+        browser.closeTab(normal.id)
+        await screenshot('ai-control.png')
+        await fs.writeFile(join(outDir,'ready.json'),JSON.stringify({url:ai.url,file,tab}))
+        await waitFor(()=>existsSync(join(outDir,'complete')),340000,'等待本地客户端验证')
+        await open(A+'/fixtures/login.html')
+        assert(await has('.ai-view .add-password'),'关闭密码管理时仍可手动新增')
+        await ui("window.api.invoke('settings.update',{passwordManagerEnabled:true})")
+        await ui("window.api.invoke('password.save',"+JSON.stringify(A)+",'sample','fictional-only')")
+        await open(A+'/fixtures/login.html?empty')
+        await wc.executeJavaScript("document.body.insertAdjacentHTML('beforeend','<a href=\"https://example.org/sso\" onclick=\"event.preventDefault()\">SSO</a>')")
+        const snapshot=await (await request('page_snapshot',{tab})).json() as {snapshot:string;elements:{label:string;id:number}[]}
+        const sso=snapshot.elements.find(el=>el.label==='SSO')
+        assert(sso&&(await request('browser_click',{tab,snapshot:snapshot.snapshot,element:sso.id})).ok,'未填充时可点击登录导航')
+        assert((await request('vault_fill',{tab})).status===400,'未授权密码箱应拒绝')
+        browser.send('show-view','settings')
+        await sleep(200)
+        browser.send('show-view','ai')
+        await waitFor(()=>has('.ai-view .vault:not(:disabled)'),4000,'密码箱授权按钮')
+        await click('.ai-view .vault')
+        await waitFor(async()=>(await state()).oneTimeTab===tab,3000,'单次授权')
+        const fillResult=await request('vault_fill',{tab})
+        assert(fillResult.ok,'授权填充请求')
+        const nextSubmit=await fillResult.json() as {snapshot:string;submits:number[]}
+        assert(nextSubmit.snapshot && nextSubmit.submits.length===1,'填充后取得更新的提交引用')
+        await waitFor(()=>wc.executeJavaScript("document.querySelector('#secret').value==='fictional-only'"),3000,'虚构密码填入')
+        assert((await request('browser_click',{tab,snapshot:snapshot.snapshot,element:sso.id})).status===400,'填充后旧登录链接失效')
+        assert((await request('vault_fill',{tab})).status===400,'不可重复填充')
+        await waitFor(()=>has('.ai-view .add-password'),3000,'新增入口')
+        await click('.ai-view .add-password')
+        await type('.new-password textarea','one.example, two.example')
+        await type('.new-password input[autocomplete=off]','fixture-user')
+        await type('.new-password input[type=password]','fixture-secret')
+        await type('.new-password input[placeholder]','课程测试')
+        await click('.new-password .save-password')
+        await waitFor(async()=>!(await has('.new-password')),4000,'保存多域名记录')
+        const saved=await ui("window.api.invoke('password.list')")
+        assert(saved.some((r:{origin:string})=>r.origin==='one.example、two.example'),'多域名保存')
+        await click('.ai-view .add-password')
+        await type('.new-password input[autocomplete=off]','wild-user')
+        await type('.new-password input[type=password]','wild-secret')
+        await type('.new-password input[placeholder]','通用测试')
+        assert(await has('.new-password .save-password:disabled'),'任意域名需确认')
+        await click('.new-password input[type=checkbox]')
+        await click('.new-password .save-password')
+        await waitFor(async()=>!(await has('.new-password')),4000,'保存任意域名记录')
+        await waitFor(async()=>await entries()===3,4000,'新增后 AI 密码列表即时显示')
+        await click('.full-vault')
+        assert(await has('.warning')&&!(await state()).fullVault,'确认风险前不开启')
+        await click('.cancel-full')
+        await click('.full-vault')
+        await click('.confirm-full')
+        await waitFor(async()=>(await state()).fullVault,3000,'完全授权')
+        for(let i=0;i<2;i++){
+          await open(A+'/fixtures/login.html?attempt='+i)
+          const choices=await (await request('vault_options',{tab})).json() as {description:string;account_index:number}[]
+          const record=choices.find(c=>c.description==='通用测试')
+          assert(record && choices.length===2 && choices.every(c=>Object.keys(c).sort().join(',')==='account_index,description'),'只返回匹配描述及序号')
+          const fill=await request('vault_fill',{tab,account_index:record!.account_index})
+          assert(fill.ok&&!/wild-secret|wild-user/.test(await fill.text()),'填充时不返回凭据')
+          await waitFor(()=>wc.executeJavaScript("document.querySelector('#secret').value==='wild-secret'"),3000,'全授权连续填充')
+          assert(!(await request('browser_screenshot',{tab})).ok,'填充后不允许截取表单')
+        }
+        await click('.revoke-vault')
+        await waitFor(async()=>!(await state()).fullVault,3000,'撤销完全授权')
+        assert(!(await request('vault_options',{tab})).ok,'撤销后不可查看描述')
+        await open(B+'/media/sample.mp4')
+        assert((await request('page_text',{tab})).ok,'跨站后无需重新授权')
+        assert(!(await request('vault_fill',{tab})).ok,'未授权密码箱仍不可调用')
+        await click('.ai-view .toggle')
+        await waitFor(async()=>!(await state()).url,3000,'停止 API')
+        assert(!existsSync(join(app.getPath('userData'),file)),'令牌文件已清除')
+        assert(await fetch(ai.url+'/api/v1/tools').then(()=>false,()=>true),'端口已关闭')
+        return '普通页、无痕隔离、多域名、任意域名、单次与完全授权、撤权、停用均正常'
+      }finally{await ui("window.api.invoke('ai.change','stop')")}
+    },390000)
+  }
+
   await step('地址栏：输入网址并回车', async () => {
     const target = `${A}/fixtures/empty.html`
     await ui(`(function () {
@@ -527,7 +683,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     return `封面 ${Math.round(thumbs.sample.thumb!.length / 1024)}KB，截图 ${Math.round(thumbs.flower.thumb!.length / 1024)}KB；${await describeThumbs()}`
   })
 
-  await step('侧边栏：活动栏四个页面、地址栏浏览记录、收起与展开', async () => {
+  await step('侧边栏：活动栏五个页面、地址栏浏览记录、收起与展开', async () => {
     const button = '.activity-bar .entry'
     const expanded = viewWidth()
     await click(`${button}:nth-child(2)`)
@@ -540,7 +696,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     assert(await has('.transcribe-view .empty-state'), '没有记录时应显示引导')
     assert(/SenseVoice/.test(await text('.transcribe-view .model-select')), '应能选到 SenseVoice 模型')
     await screenshot('03b-transcribe-empty.png')
-    await click(`${button}:nth-child(4)`)
+    await click(`${button}:nth-child(5)`)
     await waitFor(() => has('.settings-view'), 5000, '设置页')
     assert(await has('.toolbar .omnibox + .open-history'), '浏览记录紧邻地址栏右侧')
     assert(!(await has('.settings-view .open-history, .activity-bar .fa-clock-rotate-left')), '其他位置不重复')
@@ -1234,6 +1390,52 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     assert((await hits('/models/')).length === statuses.length, '模型已经齐全时不应该再下载')
     return `请求 ${statuses.join(' → ')}`
   })
+
+  await step('转写：限定时间段验证音频、字节范围和分片', async () => {
+    const range={start:4.25,end:8.75}
+    let invalid=false
+    try{transcribe.startFile(speechFile('lecture.mp4'),{start:8,end:5})}catch{invalid=true}
+    assert(invalid,'倒置区间必须拒绝')
+    const results:string[]=[]
+    const checkClip=async (id:string,label:string)=>{
+      const job=await waitJob(id,['done','error','cancelled'],40000,label)
+      assert(job.status==='done',label+' '+job.error)
+      assert(Math.abs(job.duration-4.5)<0.05,label+' 时长 '+job.duration)
+      assert(job.segments.length>0&&job.segments.every(s=>s.start>=range.start&&s.end<=range.end+0.001),label+' 原时间戳越界或无内容')
+      assert(!job.usedTempFile,label+' 不应落盘整段视频')
+      results.push(label+' '+job.duration.toFixed(2)+' 秒 '+textOf(job).slice(0,26))
+    }
+    await checkClip(transcribe.startFile(speechFile('lecture.mp4'),range).id,'本地')
+    const video=(kind:string,url:string)=>({kind,url:B+url,name:'片段测试',duration:14,drm:false} as VideoItem)
+    await http.get(B+'/__reset')
+    await checkClip(transcribe.startVideo(video('file','/asr/lecture.mp4'),A,undefined,range).id,'直链')
+    const parts=await hits('/asr/lecture.mp4')
+    const bytes=parts.reduce((n,r)=>n+Number(r.contentLength),0)
+    const total=(await fs.stat(speechFile('lecture.mp4'))).size
+    assert(parts.length>0&&parts.every(p=>p.status===206)&&bytes<total,'应只按范围读取 MP4，实际 '+bytes+'/'+total)
+    results.push(bytes+'/'+total+' 字节')
+    await checkClip(transcribe.startVideo(video('hls','/fixtures/asr-hls/master.m3u8'),A,undefined,range).id,'HLS')
+    const low=(await hits('/asr-hls/low/')).filter(r=>r.path.endsWith('.ts'))
+    assert(low.length===2&&low.every(r=>/seg[12]\.ts$/.test(r.path)),'HLS 仅取中间两片')
+    results.push('HLS '+low.map(r=>r.path.split('/').pop()).join(','))
+    await checkClip(transcribe.startVideo(video('dash','/fixtures/asr-dash/manifest.mpd'),A,undefined,range).id,'DASH')
+    const audio=await hits('/asr-dash/a1/')
+    assert(audio.length===3&&audio.every(r=>/(init\.mp4|seg00[23]\.m4s)$/.test(r.path)),'DASH 仅取初始化段和中间两片')
+    results.push('DASH '+audio.map(r=>r.path.split('/').pop()).join(','))
+    assert(!(await hits('/asr-dash/v1/')).length,'不读取视频轨')
+    browser.showView('videos')
+    await open(A+'/fixtures/ai.html')
+    const item=await waitFor(()=>items().find(v=>v.url.endsWith('/asr/lecture-faststart.mp4')),8000,'在线录音')
+    const card=cardOf(item.id)
+    await waitFor(()=>has(card+' .speech-range input'),4000,'转写区间选项')
+    await click(card+' .speech-range input')
+    await type(card+' [aria-label="转写开始时间"]','00:04.25')
+    await type(card+' [aria-label="转写结束时间"]','8.75')
+    await click(card+' .btn-transcribe')
+    const uiJob=await waitFor(()=>transcribe.state().jobs.find(j=>j.source===item.url && j.range?.start===4.25),5000,'界面限定时间')
+    await checkClip(uiJob.id,'界面')
+    return results.join('；')
+  },160000,noSpeech)
 
   await step('转写：本地 MP4（索引在开头）——数据只在内存里流过', async () => {
     const before = await folderListing(downloadDir)

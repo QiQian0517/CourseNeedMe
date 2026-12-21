@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import AiMark from './AiMark.vue'
 import { computed } from 'vue'
 import { activeDownloads, setView, store } from '../store'
 
+const stopAI = () => window.api.invoke('ai.change', 'stop')
 const videoCount = computed(() => store.videos.items.length)
 
 const toastIcon = computed(() => {
@@ -40,6 +42,12 @@ const toastText = computed(() => store.toast?.message ?? '')
     </Transition>
 
     <span class="spacer"></span>
+    <button v-if="store.ai?.url" class="item on" aria-label="AI 已开启，打开控制页" title="打开 AI 控制" @click="setView('ai', {forceOpen:true})">
+      <AiMark /> 已开启
+    </button>
+    <button v-if="store.ai?.url" class="item" style="font-weight:600;background:#a71930" title="立即停止 AI 控制" @click="stopAI">
+      <i class="fa-solid fa-stop"></i>停止
+    </button>
 
     <button
       class="item"

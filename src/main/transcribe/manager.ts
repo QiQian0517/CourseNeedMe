@@ -12,6 +12,7 @@ import type {
   TranscribeJob,
   TranscribeJobInfo,
   TranscribeLanguage,
+  SpeechRange,
   TranscribeModelId,
   TranscribeModelInfo,
   TranscribeSegment,
@@ -26,7 +27,14 @@ import { toSrt, toText } from './formats'
 import { defaultModel, MODELS, ModelStore, specOf } from './models'
 import { transcribe, type TranscribeProgress } from './pipeline'
 import { createRecognizer, engineAvailable, type Recognizer } from './recognizer'
-import { aborted, createSource, TranscribeAbortError, type SourceInput } from './sources'
+import {
+  type Interval,
+  type ByteSource,
+  aborted,
+  createSource,
+  TranscribeAbortError,
+  type SourceInput
+} from './sources'
 
 export interface TranscribeDeps {
   store: ModelStore
@@ -44,7 +52,31 @@ export interface TranscribeDeps {
   onJob: (job: TranscribeJob) => void
 }
 
+function mergeIntervals(spans: Interval[]): Interval[] {
+  const sorted = spans.slice().sort((a, b) => a.start - b.start)
+  const result: Interval[] = []
+  for (const span of sorted) {
+    const prev = result.at(-1)
+    if (prev && span.start <= prev.end + 0.00001) prev.end = Math.max(prev.end, span.end)
+    else result.push({ ...span })
+  }
+  return result
+}
+function gaps(job: Job): SpeechRange[] {
+  if (job.status === 'done') return []
+  const end = job.bounds?.end ?? job.input?.range?.end ?? job.input?.duration ?? undefined
+  let pos = job.input?.range?.start ?? 0
+  const missing: SpeechRange[] = []
+  for (const c of job.covered ?? []) {
+    if (c.start > pos) missing.push({ start: pos, end: c.start })
+    pos = Math.max(pos, c.end)
+  }
+  if (end == null || pos < end - 0.00001) missing.push({ start: pos, end })
+  return missing
+}
 interface Job {
+  covered?: Interval[]
+  bounds?: Interval
   id: string
   title: string
   /** 来源地址，或本地文件的路径 */
@@ -91,6 +123,7 @@ export class TranscribeManager {
   private current: { id: string; controller: AbortController } | null = null
   private recognizer: Recognizer | null = null
   private idleTimer: NodeJS.Timeout | null = null
+  private saving: Promise<void> = Promise.resolve()
   private saveTimer: NodeJS.Timeout | null = null
   private emitTimer: NodeJS.Timeout | null = null
   private closed = false
@@ -106,8 +139,40 @@ export class TranscribeManager {
   /* ---------------------------------- 读取 ---------------------------------- */
 
   private info(job: Job): TranscribeJobInfo {
-    const { id, title, source, pageUrl, model, status, percent, detail, error, duration, segments, createdAt, finishedAt } = job
-    return { id, title, source, pageUrl, model, status, percent, detail, error, duration, segmentCount: segments.length, createdAt, finishedAt }
+    const {
+      id,
+      title,
+      source,
+      pageUrl,
+      model,
+      status,
+      percent,
+      detail,
+      error,
+      duration,
+      segments,
+      createdAt,
+      finishedAt
+    } = job
+    return {
+      id,
+      title,
+      source,
+      pageUrl,
+      model,
+      range: job.input?.range,
+      covered: job.covered ?? [],
+      missing: gaps(job),
+      retryable: !!job.input && (status === 'error' || status === 'cancelled'),
+      status,
+      percent,
+      detail,
+      error,
+      duration,
+      segmentCount: segments.length,
+      createdAt,
+      finishedAt
+    }
   }
 
   private full(job: Job): TranscribeJob {
@@ -149,23 +214,71 @@ export class TranscribeManager {
 
   /* --------------------------------- 新任务 --------------------------------- */
 
-  startVideo(video: VideoItem, pageUrl: string, privateHttp?: HttpService): TranscribeJobInfo {
+  ordinary(id: string): boolean {
+    const job = this.jobs.find((j) => j.id === id)
+    return !!job && job.input?.kind !== 'local' && !this.privateSources.has(job)
+  }
+
+  refreshSource(id: string, video: VideoItem, pageUrl: string) {
+    const job = this.jobs.find((j) => j.id === id)
+    if (!job?.input || isActive(job.status) || video.drm || job.input.kind !== video.kind || !this.ordinary(id))
+      throw Error('来源不可用')
+    job.source = job.input.url = video.url
+    job.pageUrl = job.input.pageUrl = pageUrl
+  }
+
+  startVideo(
+    video: VideoItem,
+    pageUrl: string,
+    privateHttp?: HttpService,
+    range?: SpeechRange
+  ): TranscribeJobInfo {
     if (video.drm) throw new Error('这个视频受 DRM 保护，没法转写')
-    const existing = this.jobs.find((job) => job.input?.url === video.url && isActive(job.status))
-    if (existing) return this.info(existing)
-    return this.enqueue({ kind: video.kind, url: video.url, pageUrl, duration: video.duration ?? null }, video.name, video.url, privateHttp)
+    return this.enqueue(
+      { kind: video.kind, url: video.url, pageUrl, duration: video.duration ?? null, range },
+      video.name,
+      video.url,
+      privateHttp
+    )
   }
 
-  startFile(path: string): TranscribeJobInfo {
-    const existing = this.jobs.find((job) => job.input?.url === path && isActive(job.status))
-    if (existing) return this.info(existing)
-    return this.enqueue({ kind: 'local', url: path, pageUrl: '', duration: null }, basename(path), path)
+  startFile(path: string, range?: SpeechRange): TranscribeJobInfo {
+    return this.enqueue({ kind: 'local', url: path, pageUrl: '', duration: null, range }, basename(path), path)
   }
 
-  private enqueue(input: SourceInput, title: string, source: string, privateHttp?: HttpService): TranscribeJobInfo {
+  private enqueue(
+    input: SourceInput,
+    title: string,
+    source: string,
+    privateHttp?: HttpService
+  ): TranscribeJobInfo {
     if (this.closed) throw new Error('应用正在退出')
+    if (input.range) {
+      const { start, end } = input.range
+      if (
+        !Number.isFinite(start) ||
+        start < 0 ||
+        start > 604800 ||
+        (end !== undefined && (!Number.isFinite(end) || end <= start || end > 604800))
+      )
+        throw Error('请填写有效时间，结束时间应大于开始时间')
+      if (start === 0 && end === undefined) delete input.range
+      else title += ' [' + start + 's – ' + (end === undefined ? '结尾' : end + 's') + ']'
+    }
+    const existing = this.jobs.find(
+      (job) =>
+        job.input?.url === input.url &&
+        job.pageUrl === input.pageUrl &&
+        isActive(job.status) &&
+        job.input.range?.start === input.range?.start &&
+        job.input.range?.end === input.range?.end
+    )
+    if (existing) return this.info(existing)
     this.requireModel(this.selectedModel)
-    if (!this.canDecode()) throw new Error(this.deps.decoderPath() ? '识别引擎没能加载，请重新安装依赖后再试' : '请先在设置中配置 FFmpeg')
+    if (!this.canDecode())
+      throw new Error(
+        this.deps.decoderPath() ? '识别引擎没能加载，请重新安装依赖后再试' : '请先在设置中配置 FFmpeg'
+      )
     const job: Job = {
       id: randomUUID(),
       title,
@@ -204,7 +317,14 @@ export class TranscribeManager {
   private async run(job: Job): Promise<void> {
     const controller = new AbortController()
     this.current = { id: job.id, controller }
-    Object.assign(job, { status: 'running', percent: null, error: null, detail: '正在准备', duration: 0, finishedAt: null, segments: [], usedTempFile: false })
+    Object.assign(job, {
+      status: 'running',
+      percent: null,
+      error: null,
+      detail: '正在准备',
+      finishedAt: null,
+      usedTempFile: false
+    })
     this.scheduleEmit(job)
     try {
       job.detail = '正在准备识别模型'
@@ -216,24 +336,96 @@ export class TranscribeManager {
       const recognizer = await this.getRecognizer(job.model)
       job.detail = '正在读取视频信息'
       this.scheduleEmit(job)
-      const source = await createSource(job.input as SourceInput, this.privateSources.get(job) ?? this.deps.http)
+      const input = job.input!
+      const http = this.privateSources.get(job) ?? this.deps.http
+      const signal = controller.signal
+      let source = await createSource(input, http, signal)
+      const offset = input.range?.start ?? 0
+      const covered = () => job.covered?.reduce((n, s) => n + s.end - s.start, 0) ?? 0
+      const commit = (span: Interval) => {
+        job.covered = mergeIntervals([...(job.covered ?? []), span])
+        job.duration = covered()
+        this.queueSave()
+        this.scheduleEmit(job)
+      }
+      const processPart = async (part: ByteSource, span?: Interval) => {
+        if (signal.aborted) throw aborted()
+        const previous = covered()
+        const length = job.bounds
+          ? job.bounds.end - job.bounds.start
+          : input.range?.end != null
+            ? input.range.end - offset
+            : input.duration
+        const result = await transcribe(part, recognizer, decoder, {
+          signal,
+          tempFile: join(this.deps.workRoot, job.id, 'source'),
+          onProgress: (p: TranscribeProgress) => {
+            job.percent = length
+              ? Math.min(99, (100 * (previous + p.seconds)) / length)
+              : p.total
+                ? Math.min(99, (100 * p.done) / p.total)
+                : null
+            this.scheduleEmit(job)
+          },
+          onSegment: (s) => {
+            // 直链/本地文件逐句提交，分片组在完整解码后一次提交。
+            if (!span) {
+              job.segments.push(s)
+              commit({ start: offset, end: s.end })
+            }
+          }
+        })
+        if (signal.aborted) throw aborted()
+        if (span) {
+          if (result.seconds + Math.max(0.8, (span.end - span.start) * 0.1) < span.end - span.start)
+            throw Error('分片解码不完整，请重试')
+          job.segments.push(...result.segments)
+          job.segments.sort((a, b) => a.start - b.start)
+          commit(span)
+        } else commit({ start: offset, end: (part.range?.start ?? offset) + result.seconds })
+        job.usedTempFile ||= result.usedTempFile
+      }
       job.detail = '正在转写'
-      const result = await transcribe(source, recognizer, decoder, {
-        signal: controller.signal,
-        tempFile: join(this.deps.workRoot, job.id, 'source'),
-        onProgress: (progress: TranscribeProgress) => {
-          job.percent = progress.total ? Math.min(99, (progress.done / progress.total) * 100) : null
-          job.duration = progress.seconds
-          this.scheduleEmit(job)
+      if (source.batches && source.bounds) {
+        if (job.covered?.length && (!job.bounds || Math.abs(job.bounds.end - source.bounds.end) > 0.05))
+          throw Error('清单时长已变化，无法安全补齐，请重新转写')
+        job.bounds = source.bounds
+        let failure: unknown
+        for await (const batch of source.batches(signal, job.covered ?? [])) {
+          if ('error' in batch) {
+            failure ??= batch.error
+            continue
+          }
+          try {
+            await processPart(batch.source, batch.span)
+          } catch (err) {
+            if (signal.aborted) throw aborted()
+            failure ??= err
+          }
         }
-      })
-      if (controller.signal.aborted) throw aborted()
-      job.segments = result.segments
-      job.duration = result.seconds
-      job.usedTempFile = result.usedTempFile
+        if (failure) throw failure
+        if (gaps(job).length) throw Error('存在未转写的分片，请继续补齐')
+      } else {
+        const resume = job.covered?.[0]?.end
+        if (resume != null && resume > offset) {
+          if (job.covered?.length !== 1 || job.bounds) throw Error('清单时间信息变化，无法安全续传')
+          if (input.range?.end == null || resume < input.range.end) {
+            source = await createSource(
+              { ...input, range: { start: resume, end: input.range?.end } },
+              http,
+              signal
+            )
+            await processPart(source)
+          }
+        } else await processPart(source)
+      }
+      if (signal.aborted) throw aborted()
+      await removeDir(join(this.deps.workRoot, job.id))
+      if (signal.aborted) throw aborted()
       job.status = 'done'
       job.percent = 100
     } catch (err) {
+      await removeDir(join(this.deps.workRoot, job.id))
       if (err instanceof TranscribeAbortError || controller.signal.aborted) {
         job.status = 'cancelled'
         job.error = null
@@ -246,7 +438,6 @@ export class TranscribeManager {
     } finally {
       job.detail = null
       job.finishedAt = Date.now()
-      void removeDir(join(this.deps.workRoot, job.id))
       this.current = null
       if (job.removeAfterRun) this.jobs.splice(this.jobs.indexOf(job), 1)
       this.queueSave()
@@ -271,10 +462,15 @@ export class TranscribeManager {
     this.modelErrors.delete(id)
     this.scheduleEmit()
     try {
-      await this.deps.store.download(id, () => this.scheduleEmit(), controller.signal, (phase) => {
-        this.phases.set(id, phase)
-        this.scheduleEmit()
-      })
+      await this.deps.store.download(
+        id,
+        () => this.scheduleEmit(),
+        controller.signal,
+        (phase) => {
+          this.phases.set(id, phase)
+          this.scheduleEmit()
+        }
+      )
       // 首次安装即可使用，已有可用选择时保留用户的偏好。
       if (!this.deps.store.status(this.selectedModel).ready) this.selectModel(id)
     } catch (err) {
@@ -296,7 +492,7 @@ export class TranscribeManager {
   deleteModel(id: TranscribeModelId): void {
     if (!specOf(id)) throw new Error('未知的识别模型')
     if (this.downloads.has(id)) throw new Error('模型正在下载，请稍后再试')
-    if (this.jobs.some(job => job.model === id && (isActive(job.status) || job.id === this.current?.id))) {
+    if (this.jobs.some((job) => job.model === id && (isActive(job.status) || job.id === this.current?.id))) {
       throw new Error('该模型有进行中或排队的转写任务，请完成或取消任务后再删除')
     }
     this.requireModel(id)
@@ -306,7 +502,7 @@ export class TranscribeManager {
       this.modelErrors.delete(id)
     } finally {
       if (id === this.selectedModel && !this.deps.store.status(id).ready) {
-        const next = MODELS.find(model => this.deps.store.status(model.id).ready)
+        const next = MODELS.find((model) => this.deps.store.status(model.id).ready)
         if (next) this.selectModel(next.id)
       }
       this.scheduleEmit()
@@ -346,7 +542,9 @@ export class TranscribeManager {
       case 'retry':
         if (isActive(job.status) || !job.input) return
         this.requireModel(job.model)
-        Object.assign(job, { status: 'waiting', percent: null, detail: '排队中', error: null, duration: 0, segments: [], finishedAt: null })
+        if (job.status === 'done' || !job.covered?.length)
+          Object.assign(job, { duration: 0, segments: [], covered: [], bounds: undefined })
+        Object.assign(job, { status: 'waiting', percent: null, detail: '排队中', error: null, finishedAt: null })
         this.pump()
         break
       case 'remove':
@@ -414,11 +612,20 @@ export class TranscribeManager {
       const data = JSON.parse(readFileSync(this.deps.stateFile, 'utf8')) as StoredData
       const picked = specOf(data.selectedModel ?? '')?.id
       if (picked) this.selectedModel = picked
-      if (LANGUAGES.includes(data.language as TranscribeLanguage)) this.language = data.language as TranscribeLanguage
+      if (LANGUAGES.includes(data.language as TranscribeLanguage))
+        this.language = data.language as TranscribeLanguage
       for (const raw of Array.isArray(data.jobs) ? data.jobs : []) {
         if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') continue
         const job: Job = {
           id: raw.id,
+          bounds: raw.bounds,
+          covered: Array.isArray(raw.covered)
+            ? mergeIntervals(
+                raw.covered.filter(
+                  (c) => c && Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start
+                )
+              )
+            : [],
           title: typeof raw.title === 'string' ? raw.title : '未命名',
           source: typeof raw.source === 'string' ? raw.source : '',
           pageUrl: typeof raw.pageUrl === 'string' ? raw.pageUrl : '',
@@ -426,7 +633,11 @@ export class TranscribeManager {
           status: isActive(raw.status) ? 'error' : raw.status,
           percent: null,
           detail: null,
-          error: isActive(raw.status) ? '应用关闭时转写被中断，可以重试' : typeof raw.error === 'string' ? raw.error : null,
+          error: isActive(raw.status)
+            ? '应用关闭时转写被中断，可以重试'
+            : typeof raw.error === 'string'
+              ? raw.error
+              : null,
           duration: typeof raw.duration === 'number' ? raw.duration : 0,
           segments: Array.isArray(raw.segments) ? raw.segments.filter(isSegment) : [],
           createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
@@ -456,20 +667,29 @@ export class TranscribeManager {
       const index = this.jobs.map((job) => job.status).lastIndexOf('done')
       this.jobs.splice(index >= 0 ? index : this.jobs.length - 1, 1)
     }
-    const data: StoredData = { version: 1, selectedModel: this.selectedModel, language: this.language, jobs: this.jobs.filter(job => !this.privateSources.has(job)) }
+    const data: StoredData = {
+      version: 1,
+      selectedModel: this.selectedModel,
+      language: this.language,
+      jobs: this.jobs.filter((job) => !this.privateSources.has(job))
+    }
     const tmp = `${this.deps.stateFile}.tmp`
-    void fs
-      .writeFile(tmp, JSON.stringify(data), 'utf8')
+    const serialized = JSON.stringify(data)
+    this.saving = this.saving
+      .then(() => fs.writeFile(tmp, serialized, 'utf8'))
       .then(() => fs.rename(tmp, this.deps.stateFile))
       .catch((err: unknown) => log.warn('transcribe', `保存转写结果失败：${describeError(err)}`))
   }
 
+  private pendingJobs = new Set<Job>()
   private scheduleEmit(job?: Job): void {
+    if (job) this.pendingJobs.add(job)
     if (this.emitTimer) return
     this.emitTimer = setTimeout(() => {
       this.emitTimer = null
       this.deps.onState(this.state())
-      if (job) this.deps.onJob(this.full(job))
+      for (const pending of this.pendingJobs) if (this.jobs.includes(pending)) this.deps.onJob(this.full(pending))
+      this.pendingJobs.clear()
     }, 150)
   }
 }

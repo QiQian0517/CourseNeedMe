@@ -6,6 +6,7 @@ import type {
   DownloadTask,
   FfmpegInfo,
   Settings,
+  AiState,
   SidebarView,
   TabsState,
   ToastLevel,
@@ -42,6 +43,7 @@ interface Store {
   focusAddressTick: number
   sidebarOpen: boolean
   sidebarWidth: number
+  ai: AiState | null
   view: SidebarView
 }
 
@@ -59,6 +61,7 @@ export const store = reactive<Store>({
   focusAddressTick: 0,
   sidebarOpen: true,
   sidebarWidth: 400,
+  ai: null,
   view: 'videos'
 })
 
@@ -194,6 +197,8 @@ export async function initStore(): Promise<void> {
   if (initialized) return
   initialized = true
   try {
+    api.on('ai', value => { store.ai = value })
+    store.ai = await api.invoke('ai.state')
     const snapshot = await api.invoke('app.snapshot')
     store.appVersion = snapshot.appVersion
     store.tabs = snapshot.tabs

@@ -1,5 +1,6 @@
 /** 页面视图的 preload：运行在隔离世界（contextIsolation + sandbox），负责发现页面里的视频。 */
 
+import { pageCommand } from '../main/automation/page'
 import { installLoginFill } from './login'
 import { ipcRenderer } from 'electron'
 import { PAGE_CHANNEL, type PageCaptureReply, type PageFoundItem, type PageReport } from '../shared/page'
@@ -13,6 +14,17 @@ type ThumbState = { url: string; data: string | null; settled: boolean }
 
 const isTopFrame = window.self === window.top
 if (isTopFrame) installLoginFill()
+// 子页面只接受主进程的固定视频指令，不向网站暴露 IPC。
+else ipcRenderer.on('course:player', async (_, request) => {
+  const { id, origin, op, args } = request
+  if (!['video_list','video_frame','video_seek','video_play','video_pause','video_speed','video_subtitles','frame_rect','safe_view'].includes(op)) return
+  try {
+    const value = await pageCommand(origin,op,args)
+    ipcRenderer.send('course:player:'+id, {value})
+  } catch (err) {
+    ipcRenderer.send('course:player:'+id,{error:err instanceof Error ? err.message : '播放器已变化'})
+  }
+})
 const thumbStates = new WeakMap<HTMLVideoElement, ThumbState>()
 /** 已经发给主进程的缩略图，未变化的不再重复发送。 */
 const sentThumbs = new Map<string, string | null>()

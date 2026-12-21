@@ -1,25 +1,12 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { formatBytes } from '@shared/media'
 import type { SearchEngine, TranscribeModelId } from '@shared/types'
+import PasswordVault from './PasswordVault.vue'
 import SideHeader from './SideHeader.vue'
 import { decoderInstall, errorMessage, store, toast, updateSettings } from '../../store'
 
 const api = window.api
-const sites = ref<Array<{ id: number; origin: string; username: string }>>([])
-const removing = ref<number | null>(null)
-async function refreshSites(): Promise<void> {
-  try { sites.value = await api.invoke('password.list') }
-  catch { toast('error', '无法读取密码列表') }
-}
-async function forget(id: number): Promise<void> {
-  try {
-    await api.invoke('password.remove', id)
-    removing.value = null
-  } catch { toast('error', '删除失败') }
-}
-onUnmounted(api.on('password-changed', refreshSites))
-void refreshSites()
 const selected = computed(() => store.transcribe.models.find(m => m.id === store.transcribe.selectedModel))
 
 async function installDecoder(): Promise<void> {
@@ -263,16 +250,7 @@ async function autoDetectFfmpeg(): Promise<void> {
         <p>{{ settings.passwordManagerEnabled
           ? '已开启。点击登录框，在 CourseNeedMe 面板中输入一次或选择账号。登录后确认保存，无痕页不启用。'
           : '已关闭。点击登录框可重新开启，已保存的账号会保留。' }}</p>
-        <h3>已保存的密码</h3>
-        <p v-if="!sites.length">尚未保存密码</p>
-        <div v-for="site in sites" :key="site.id" class="row">
-          <span style="overflow-wrap:anywhere">{{ site.origin }}<br /><bdi>{{ site.username }}</bdi></span>
-          <template v-if="removing === site.id">
-            <button class="btn" @click="removing = null">取消</button>
-            <button class="btn forget" @click="forget(site.id)">确认删除</button>
-          </template>
-          <button v-else class="btn remove-login" @click="removing = site.id">删除</button>
-        </div>
+        <PasswordVault />
       </section>
 
       <p class="about"><img src="/CourseNeedMe.svg" alt="" width="28" height="28" />CourseNeedMe {{ store.appVersion }} · Electron + Vue 3 + Font Awesome</p>

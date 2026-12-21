@@ -1,3 +1,4 @@
+import type { ManualPassword } from '../shared/types'
 import { showChooser, type Account, type Choice } from './loginChooser'
 import { app, ipcMain, safeStorage, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
@@ -11,6 +12,29 @@ interface Login {
   origin: string
   username: string
   password: string
+  description?: string
+}
+
+// 手动条目保存一份密文，适用范围也在密文内，不能通过修改索引改变授权域名。
+function manualScope(record: ManualPassword): string {
+  const raw=record.domains.trim()
+  if(!raw){
+    if(record.confirmAny!==true)throw Error('请确认允许任意网站填充')
+    return 'manual:*'
+  }
+  if(raw.length>4096)throw Error('域名过长')
+  const hosts=raw.split(/[，,;；\s]+/).filter(Boolean)
+  if(!hosts.length || hosts.length>32)throw Error('请填写 1 至 32 个域名')
+  const list=hosts.map(host=>{
+    const value=host.replace(/^https:\/\//i,'').replace(/\/$/,'')
+    if(!value || /[\\/?#@*%]/.test(value))throw Error('只需填写域名，不要包含路径、通配符或账号')
+    try{
+      const parsed=new URL('https://'+value)
+      if(!parsed.hostname||parsed.username||parsed.password||parsed.pathname!=='/')throw Error()
+      return parsed.origin
+    }catch{throw Error('域名格式无效')}
+  })
+  return 'manual:'+Array.from(new Set(list)).sort().join(' ')
 }
 
 async function requireEncryption(): Promise<void> {
@@ -118,7 +142,7 @@ export class Passwords {
           if (!valid() || !this.rows(origin).some(row => row.id === choice.id)) return null
           this.reset()
           wc.focus()
-          return { ...login, prepared: false }
+          return { origin, username:login.username, password:login.password, prepared: false }
         }
         if (!choice.username || !choice.password) return null
         const login = { origin, username: choice.username.trim(), password: choice.password }
@@ -211,9 +235,22 @@ export class Passwords {
   }
 
   private rows(origin?: string) {
-    const sql = 'SELECT id,origin,secret FROM logins' + (origin ? ' WHERE origin=?' : '') + ' ORDER BY origin,id DESC'
-    return this.database().prepare(sql).all(...(origin ? [origin] : [])) as unknown as
+    const sql = 'SELECT id,origin,secret FROM logins' + (origin ? " WHERE origin=? OR origin LIKE 'manual:%'" : '') + ' ORDER BY id DESC'
+    const rows=this.database().prepare(sql).all(...(origin ? [origin] : [])) as unknown as
       Array<{ id: number; origin: string; secret: Uint8Array }>
+    if(!origin)return rows
+    return rows.filter(row=>row.origin===origin || row.origin==='manual:*' ||
+      (row.origin.startsWith('manual:') && row.origin.slice(7).split(' ').includes(origin)))
+      .sort((a,b)=>Number(a.origin==='manual:*')-Number(b.origin==='manual:*'))
+  }
+
+  async add(record:ManualPassword):Promise<void>{
+    const origin=manualScope(record)
+    const description=record.description.trim()
+    if(description.length>160 || description.includes(record.password) || (record.username.trim() && description.includes(record.username.trim())))throw Error('描述请勿包含登录凭据，最多 160 字')
+    const encrypted=await this.encrypt({origin,username:record.username,password:record.password,description})
+    this.database().prepare('INSERT INTO logins(origin,secret) VALUES (?,?)').run(origin,encrypted)
+    this.browser.send('password-changed',undefined)
   }
 
   private async unlock(row: { origin: string; secret: Uint8Array }): Promise<Login> {
@@ -229,10 +266,33 @@ export class Passwords {
     return origin ? { origin, saved: this.enabled && this.rows(origin).length > 0 } : null
   }
 
-  async list(origin?: string): Promise<Account[]> {
-    return Promise.all(this.rows(origin).map(async row => ({
-      id: row.id, origin: row.origin, username: (await this.unlock(row)).username
-    })))
+  // 仅在主进程按当前站点匹配。外部工具看不到密码、账号列表或数据库 ID。
+  matchingAccount(index: number): number | undefined {
+    const origin = this.origin()
+    if (!this.enabled || !origin) return
+    return this.rows(origin)[index]?.id
+  }
+
+  async fillAuthorized(id: number, valid: () => boolean): Promise<void> {
+    const origin = this.origin()
+    const frame = this.browser.activeTab?.wc.mainFrame
+    if (!this.enabled || !origin || !frame || !valid()) throw new Error('未授权')
+    const row = this.rows(origin).find(item => item.id === id)
+    if (!row) throw new Error('账号不可用')
+    const login = await this.unlock(row)
+    if (!this.enabled || !valid() || origin !== this.origin() || frame !== this.browser.activeTab?.wc.mainFrame)
+      throw new Error('授权已失效')
+    if(!this.rows(origin).some(item=>item.id===id))throw Error('记录已删除')
+    frame.send(PAGE_CHANNEL.loginFill,{origin,username:login.username,password:login.password,prepared:false})
+  }
+
+  async list(origin?: string): Promise<(Account & {description:string;wildcard:boolean})[]> {
+    return Promise.all(this.rows(origin).map(async row=>{
+      const login=await this.unlock(row)
+      const wildcard=row.origin==='manual:*'
+      const label=wildcard?'任意域名':row.origin.startsWith('manual:')?row.origin.slice(7).replaceAll('https://','').split(' ').join('、'):row.origin
+      return {id:row.id,origin:label,username:login.username,description:login.description??'',wildcard}
+    }))
   }
 
   remove(id: number): void {
@@ -255,7 +315,7 @@ export class Passwords {
   private store(origin: string, encrypted: Buffer, valid: () => boolean): Promise<void> {
     const operation = this.writing.then(async () => {
       const { username } = await this.unlock({ origin, secret: encrypted })
-      const previous = (await this.list(origin)).find(row => row.username === username)
+      const previous = (await this.list(origin)).find(row => row.origin===origin && row.username === username)
       if (!valid()) throw new Error('页面已切换')
       const db = this.database()
       db.exec('BEGIN IMMEDIATE')

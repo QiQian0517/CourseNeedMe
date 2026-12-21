@@ -99,6 +99,7 @@ function buildSegments(
       ? [{ url: resolve(baseUrl, substitute(templateAttrs.initialization, baseVars)) }]
       : []
 
+    const lengths:number[]=[]
     const numbers: number[] = []
     const times: number[] = []
     if (timeline) {
@@ -113,6 +114,7 @@ function buildSegments(
           repeat = periodDuration != null ? Math.max(0, Math.ceil((periodDuration * timescale - time) / duration) - 1) : 0
         }
         for (let k = 0; k <= repeat; k++) {
+          lengths.push(duration/timescale)
           times.push(time)
           numbers.push(startNumber + numbers.length)
           time += duration
@@ -126,11 +128,13 @@ function buildSegments(
       const count = Math.max(1, Math.ceil((periodDuration * timescale) / segmentDuration))
       for (let i = 0; i < count; i++) {
         numbers.push(startNumber + i)
+        lengths.push(segmentDuration/timescale)
         times.push(0)
       }
     }
     if (numbers.length > MAX_SEGMENTS) throw new HttpError('分片数量异常', 'ERR_UNSUPPORTED')
     const segments = numbers.map((n, i) => ({
+      seconds:lengths[i],
       url: resolve(baseUrl, substitute(templateAttrs.media, { ...baseVars, Number: n, Time: times[i], SubNumber: 1 }))
     }))
     return { init, segments }
@@ -142,6 +146,7 @@ function buildSegments(
       ? [{ url: resolve(baseUrl, initEl.attrs.sourceURL ?? ''), range: initEl.attrs.range || undefined }]
       : []
     const segments = childrenNamed(list, 'SegmentURL').map((s) => ({
+      seconds:(num(list.attrs.duration)??0)/(num(list.attrs.timescale)??1),
       url: resolve(baseUrl, s.attrs.media ?? ''),
       range: s.attrs.mediaRange || undefined
     }))

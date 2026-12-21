@@ -1,6 +1,6 @@
 {
   "name": "courseneedme",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "桌面视频下载浏览器与本地语音转写工具",
   "main": "./out/main/index.js",
   "private": true,
@@ -15,29 +15,35 @@
     "setup:fixtures": "node tests/setup-fixtures.mjs",
     "test:segmenter": "node --experimental-strip-types tests/segmenter.test.mjs",
     "test:server": "node tests/selfcheck-server.mjs",
+    "test:search": "node --experimental-strip-types tests/search.test.mjs",
+    "test:ai": "node tests/ai.mjs",
     "test:smoke": "node tests/run-smoke.mjs",
     "test:smoke:dev": "node tests/run-smoke.mjs --dev",
     "test:update": "node --experimental-strip-types tests/update.test.mjs",
-    "test": "npm run typecheck && npm run test:update && npm run test:segmenter && npm run setup:fixtures && npm run test:server && npm run build && npm run test:smoke",
+    "test": "npm run typecheck && npm run test:update && npm run test:search && npm run test:segmenter && npm run setup:fixtures && npm run test:server && npm run build && npm run test:smoke",
     "build:native": "node scripts/build-native.mjs",
     "dist": "npm run build && npm run build:native && electron-builder --publish never",
     "pack": "npm run build && npm run build:native && electron-builder --dir --publish never"
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^7.3.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "mp4box": "^2.6.0",
     "sherpa-onnx-node": "^2.0.3",
-    "vue": "^3.5.46"
+    "vue": "^3.5.46",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@vitejs/plugin-vue": "^6.0.11",
     "electron": "^45.4.1",
+    "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
+    "ffmpeg-static": "^5.3.0",
+    "gpt-tokenizer": "^3.4.0",
     "typescript": "^5.9.3",
     "vite": "^8.3.8",
-    "vue-tsc": "^3.3.14",
-    "electron-builder": "26.18.0",
-    "ffmpeg-static": "^5.3.0"
+    "vue-tsc": "^3.3.14"
   },
   "productName": "CourseNeedMe",
   "homepage": "https://github.com/QiQian0517/CourseNeedMe",
