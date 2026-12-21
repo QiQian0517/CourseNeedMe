@@ -143,8 +143,6 @@ if (!app.requestSingleInstanceLock()) {
     await downloadManager.sweep()
     await refreshFfmpeg(settings.get().ffmpegPath)
     browser.send('ffmpeg', ffmpegInfo)
-    // 转写状态平时只在变化时推送，启动后先推一次，界面才知道功能可不可用。
-    browser.send('transcribe', transcribeManager.state())
 
     if (process.argv.includes('--smoke')) {
       const { runSmoke } = await import('./smoke')

@@ -183,7 +183,6 @@ export function registerIpc(deps: IpcDeps): void {
     'settings.downloadDecoder': async () => {
       await installDecoder()
       await deps.refreshFfmpeg(settings.get().ffmpegPath)
-      browser.send('transcribe', deps.transcribe.state())
     },
     'transcribe.selectModel': (_event, id) => deps.transcribe.selectModel(id),
     'transcribe.selectLanguage': (_event, language) => deps.transcribe.selectLanguage(language),

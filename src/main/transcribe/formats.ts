@@ -8,7 +8,7 @@ const pad = (n: number): string => String(n).padStart(2, '0')
 /** 分:秒。 */
 function clock(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds))
-  return `${pad(Math.floor(whole / 60) % 100)}:${pad(whole % 60)}`
+  return `${pad(Math.floor(whole / 60))}:${pad(whole % 60)}`
 }
 
 /** 时:分:秒,毫秒（SRT 用的时间格式）。 */

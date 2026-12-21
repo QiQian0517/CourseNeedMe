@@ -11,6 +11,7 @@ import type { Browser } from './browser'
 import { TEMP_DIR_NAME, type DownloadManager } from './downloads/manager'
 import type { HttpService } from './http'
 import type { SettingsStore } from './settings'
+import { toText } from './transcribe/formats'
 import { ModelStore } from './transcribe/models'
 import { TranscribeManager } from './transcribe/manager'
 import type { VideoEntry, VideoRegistry } from './videoRegistry'
@@ -1316,6 +1317,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
   await step('转写：导出文本和字幕', async () => {
     const job = transcribe.state().jobs.find((item) => item.status === 'done' && item.segmentCount >= 2)
     assert(job, '没有已完成的转写可供导出')
+    assert(toText([{ start: 6001, end: 6002, text: '测试' }]) === '[100:01] 测试', '百分钟后时间不能归零')
     const txt = join(outDir, 'transcript.txt')
     const srt = join(outDir, 'transcript.srt')
     await transcribe.exportFile(job.id, 'txt', txt)

@@ -2,7 +2,7 @@
 // 用法：npm run test:smoke（需先 npm run build 与 npm run setup:fixtures）
 //      npm run test:smoke:dev —— 不用构建，直接测 `electron-vite dev`（即 npm run dev 走的那条路）
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -11,7 +11,8 @@ import { startTestServer } from './server.mjs'
 
 const require = createRequire(import.meta.url)
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
-const artifacts = join(projectRoot, 'tests', 'artifacts')
+const packaged = process.env.VD_PACKAGE_EXE
+const artifacts = join(projectRoot, 'tests', 'artifacts', ...(packaged ? ['packaged'] : []))
 const TIMEOUT_MS = 8 * 60 * 1000
 
 await rm(artifacts, { recursive: true, force: true })
@@ -19,6 +20,13 @@ const downloads = join(artifacts, 'downloads')
 const userdata = join(artifacts, 'userdata')
 await mkdir(downloads, { recursive: true })
 await mkdir(userdata, { recursive: true })
+
+// 安装包不含 FFmpeg，将测试用解码器放入独立目录，保持下载器的无 FFmpeg 测试环境。
+if (packaged) {
+  const bin = join(userdata, 'bin')
+  await mkdir(bin, { recursive: true })
+  await copyFile(require('ffmpeg-static'), join(bin, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'))
+}
 
 const server = await startTestServer()
 console.log(`测试站点：页面源 ${server.a}，媒体源 ${server.b}`)
@@ -34,6 +42,7 @@ const dead = await new Promise((resolve) => {
 
 const env = {
   ...process.env,
+  FFMPEG_PATH: '',
   VD_SMOKE_USERDATA: userdata,
   VD_SMOKE_A: server.a,
   VD_SMOKE_B: server.b,
@@ -48,6 +57,7 @@ const env = {
 const devMode = process.argv.includes('--dev')
 const command = devMode
   ? { file: process.execPath, args: [join(projectRoot, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js'), 'dev', '--', '--smoke'] }
+  : packaged ? { file: packaged, args: ['--smoke'] }
   : { file: require('electron'), args: [projectRoot, '--smoke'] }
 if (devMode) console.log('开发模式：electron-vite dev')
 

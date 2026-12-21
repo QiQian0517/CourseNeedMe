@@ -184,7 +184,7 @@ export class ModelStore {
       }
       ready = false
       const partial = fileSize(join(this.dir(id), `${file.name}.part`))
-      if (partial > 0 && partial < file.size) received += partial
+      if (partial > 0 && partial <= file.size) received += partial
     }
     return { ready, received, total: totalSize(spec) }
   }
@@ -199,13 +199,19 @@ export class ModelStore {
     const dir = this.dir(id)
     await fs.mkdir(dir, { recursive: true })
     const total = totalSize(spec)
-    const report = (): void => onProgress(this.status(id).received, total)
+    let lastReport = 0
+    const report = (): void => {
+      lastReport = Date.now()
+      onProgress(this.status(id).received, total)
+    }
+    // 避免为每个网络数据块在主进程同步读取文件状态。
+    const progress = (): void => { if (Date.now() - lastReport >= 120) report() }
     report()
     for (const file of spec.files) {
       signal.throwIfAborted()
       const target = join(dir, file.name)
       if (fileSize(target) === file.size) continue
-      if (!(await this.fetchFile(spec.repo, file, target, report, signal))) {
+      if (fileSize(`${target}.part`) !== file.size && !(await this.fetchFile(spec.repo, file, target, progress, signal))) {
         if (signal.aborted) throw new Error('模型下载已取消')
         throw new Error(`模型下载失败，请检查网络后重试（${file.name}）`)
       }

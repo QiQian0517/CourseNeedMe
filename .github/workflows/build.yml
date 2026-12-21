@@ -2,7 +2,7 @@ name: Desktop packages
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    tags: ['v*']
 permissions:
   contents: read
 jobs:
@@ -54,3 +54,31 @@ jobs:
             release/*.exe
             release/*.AppImage
             release/*.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Verify packages and stage a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "v$(node -p "require('./package.json').version")" = "$TAG"
+          cd packages
+          for suffix in win-x64.exe linux-x64.AppImage mac-x64.dmg mac-arm64.dmg; do
+            test -s "CourseNeedMe-${TAG#v}-$suffix"
+          done
+          sha256sum CourseNeedMe-* > SHA256SUMS.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "CourseNeedMe $TAG" --notes-file ../RELEASE.md CourseNeedMe-* SHA256SUMS.txt
