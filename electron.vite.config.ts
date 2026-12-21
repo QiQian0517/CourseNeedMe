@@ -1,0 +1,35 @@
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'electron-vite'
+import vue from '@vitejs/plugin-vue'
+
+const src = (p: string): string => fileURLToPath(new URL(p, import.meta.url))
+
+export default defineConfig({
+  // 不设置 package.json 的 "type": "module"，主进程与 preload 均输出 CommonJS，
+  // 这样 sandbox: true 的渲染进程才能加载 preload。
+  main: {},
+  preload: {
+    build: {
+      rollupOptions: {
+        input: {
+          index: src('src/preload/index.ts'),
+          view: src('src/preload/view.ts')
+        }
+      }
+    }
+  },
+  renderer: {
+    resolve: {
+      alias: { '@shared': src('src/shared') }
+    },
+    build: {
+      rollupOptions: {
+        input: {
+          index: src('src/renderer/index.html'),
+          newtab: src('src/renderer/newtab.html')
+        }
+      }
+    },
+    plugins: [vue()]
+  }
+})

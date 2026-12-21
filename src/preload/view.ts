@@ -1,0 +1,271 @@
+/** 页面视图的 preload：运行在隔离世界（contextIsolation + sandbox），负责发现页面里的视频。 */
+
+import { ipcRenderer } from 'electron'
+import { PAGE_CHANNEL, type PageCaptureReply, type PageFoundItem, type PageReport } from '../shared/page'
+
+const MEDIA_RE = /\.(mp4|m4v|webm|ogv|mov|mkv|flv|avi|3gp|mpg|mpeg|wmv|rmvb|m3u8|mpd|m4s)(?:[?#]|$)/i
+const SCAN_DELAY = 300
+/** 单张缩略图 data URL 的上限，避免一次上报占用过多 IPC 带宽。 */
+const MAX_THUMB_CHARS = 240_000
+
+type ThumbState = { url: string; data: string | null; settled: boolean }
+
+const isTopFrame = window.self === window.top
+const thumbStates = new WeakMap<HTMLVideoElement, ThumbState>()
+/** 已经发给主进程的缩略图，未变化的不再重复发送。 */
+const sentThumbs = new Map<string, string | null>()
+
+let started = false
+let timer: number | null = null
+let lastSignature = ''
+
+/* --------------------------------- 工具函数 --------------------------------- */
+
+function resolveUrl(value: string | null | undefined): string {
+  const raw = (value ?? '').trim()
+  if (!raw || /^(blob|data|javascript|about):/i.test(raw)) return ''
+  try {
+    const url = new URL(raw, document.baseURI)
+    return url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'file:' ? url.href : ''
+  } catch {
+    return ''
+  }
+}
+
+function textOf(el: Element | null): string {
+  return (el?.textContent ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/** 尽量给视频找一个有意义的名字：自身的说明文字 → 关联的标题 / 图注。 */
+function elementLabel(video: HTMLVideoElement): string {
+  for (const attr of ['title', 'aria-label', 'data-title']) {
+    const value = (video.getAttribute(attr) ?? '').trim()
+    if (value) return value
+  }
+  const labelledBy = video.getAttribute('aria-labelledby')
+  if (labelledBy) {
+    const text = labelledBy
+      .split(/\s+/)
+      .map((id) => textOf(document.getElementById(id)))
+      .join(' ')
+      .trim()
+    if (text) return text
+  }
+  const caption = textOf(video.closest('figure')?.querySelector('figcaption') ?? null)
+  if (caption) return caption
+  if (video.id) {
+    const label = textOf(document.querySelector(`label[for="${CSS.escape(video.id)}"]`))
+    if (label) return label
+  }
+  return ''
+}
+
+/** 把当前画面画成缩略图。视频尚无画面、或跨域视频污染了画布时返回 null。 */
+function captureFrame(video: HTMLVideoElement): string | null {
+  if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null
+  try {
+    const scale = Math.min(1, 480 / video.videoWidth, 270 / video.videoHeight)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
+    const context = canvas.getContext('2d')
+    if (!context) return null
+    context.drawImage(video, 0, 0, canvas.width, canvas.height)
+    const data = canvas.toDataURL('image/jpeg', 0.75)
+    return data.length <= MAX_THUMB_CHARS ? data : null
+  } catch {
+    return null
+  }
+}
+
+function thumbFor(video: HTMLVideoElement, url: string): string | null {
+  const cached = thumbStates.get(video)
+  if (cached && cached.url === url && (cached.data || cached.settled)) return cached.data
+  const data = captureFrame(video)
+  // 已有画面却截不出来，说明画布被跨域视频污染，之后不必再试。
+  thumbStates.set(video, { url, data, settled: data === null && video.readyState >= 2 })
+  return data
+}
+
+/** 视频在视口内可见部分的 CSS 像素位置，供主进程截图；不在顶层或不可见时为 null。 */
+function viewportRect(video: HTMLVideoElement): PageCaptureReply['rect'] {
+  if (!isTopFrame) return null
+  const style = getComputedStyle(video)
+  if (style.visibility === 'hidden' || style.display === 'none') return null
+  const rect = video.getBoundingClientRect()
+  const left = Math.max(rect.left, 0)
+  const top = Math.max(rect.top, 0)
+  const right = Math.min(rect.right, window.innerWidth)
+  const bottom = Math.min(rect.bottom, window.innerHeight)
+  if (right - left < 16 || bottom - top < 16) return null
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+function videoUrl(video: HTMLVideoElement): string {
+  return (
+    resolveUrl(video.currentSrc) ||
+    resolveUrl(video.getAttribute('src')) ||
+    resolveUrl(video.querySelector('source')?.getAttribute('src'))
+  )
+}
+
+/* ---------------------------------- 扫描 ----------------------------------- */
+
+function scan(): PageFoundItem[] {
+  const items: PageFoundItem[] = []
+  const seen = new Set<string>()
+  const push = (item: PageFoundItem): void => {
+    if (seen.has(item.url)) return
+    seen.add(item.url)
+    items.push(item)
+  }
+
+  // 1) <video> 元素：信息最完整，优先。
+  for (const video of document.querySelectorAll('video')) {
+    const url = videoUrl(video)
+    if (!url) continue
+    const thumb = thumbFor(video, url)
+    const item: PageFoundItem = {
+      url,
+      via: 'element',
+      duration: Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration) : null,
+      width: video.videoWidth || null,
+      height: video.videoHeight || null
+    }
+    const label = elementLabel(video)
+    if (label) item.title = label
+    const poster = resolveUrl(video.poster)
+    if (poster) item.poster = poster
+    if (thumb) item.thumb = thumb
+    push(item)
+  }
+
+  // 2) 指向视频的链接：下载页常见，元素本身不存在。
+  for (const anchor of document.querySelectorAll('a[href]')) {
+    const url = resolveUrl(anchor.getAttribute('href'))
+    if (!url || !MEDIA_RE.test(url)) continue
+    const item: PageFoundItem = { url, via: 'link' }
+    const download = (anchor.getAttribute('download') ?? '').replace(/\.[^.]+$/, '').trim()
+    const label = download || anchor.getAttribute('title') || textOf(anchor)
+    if (label) item.title = label
+    const image = anchor.querySelector('img')
+    const poster = image
+      ? resolveUrl(image.currentSrc || image.getAttribute('src') || image.getAttribute('data-src') || image.getAttribute('data-original'))
+      : ''
+    if (poster) item.poster = poster
+    push(item)
+  }
+
+  // 3) 内嵌框架 / 插件直接指向媒体文件。
+  for (const el of document.querySelectorAll('iframe[src], embed[src], object[data]')) {
+    const url = resolveUrl(el.getAttribute('src') || el.getAttribute('data'))
+    if (url && MEDIA_RE.test(url)) {
+      const item: PageFoundItem = { url, via: 'link' }
+      const label = el.getAttribute('title') || el.getAttribute('name') || ''
+      if (label.trim()) item.title = label.trim()
+      push(item)
+    }
+  }
+
+  // 4) 页面实际请求过的媒体资源：能发现脚本动态创建、元素已移除的地址。
+  let entries: PerformanceEntryList = []
+  try {
+    entries = performance.getEntriesByType('resource')
+  } catch {
+    entries = []
+  }
+  for (const entry of entries) {
+    const name = (entry as PerformanceResourceTiming).name
+    if (!MEDIA_RE.test(name)) continue
+    const url = resolveUrl(name)
+    if (url) push({ url, via: 'resource' })
+  }
+  return items
+}
+
+/* ---------------------------------- 上报 ----------------------------------- */
+
+function schedule(): void {
+  if (timer != null) return
+  timer = window.setTimeout(() => {
+    timer = null
+    publish()
+  }, SCAN_DELAY)
+}
+
+function publish(force = false): void {
+  if (!started) return
+  let items: PageFoundItem[]
+  try {
+    items = scan()
+  } catch {
+    return
+  }
+  const signature = items
+    .map(
+      (item) =>
+        `${item.url}|${item.title ?? ''}|${item.duration ?? ''}|${item.width ?? ''}x${item.height ?? ''}|${item.thumb ? '1' : ''}`
+    )
+    .join('\n')
+  if (!force && signature === lastSignature) return
+  lastSignature = signature
+
+  for (const item of items) {
+    if (item.thumb === undefined) continue
+    if (sentThumbs.get(item.url) === item.thumb) delete item.thumb
+    else sentThumbs.set(item.url, item.thumb)
+  }
+  const report: PageReport = { pageUrl: location.href, pageTitle: document.title, top: isTopFrame, items }
+  try {
+    ipcRenderer.send(PAGE_CHANNEL.report, report)
+  } catch {
+    // 页面正在卸载时发送会失败，无所谓。
+  }
+}
+
+function start(): void {
+  if (started) return
+  const root = document.documentElement
+  // 纯 XML、图片等文档没有可观察的元素结构。
+  if (!root || !(root instanceof HTMLElement)) return
+  started = true
+  publish()
+
+  const observer = new MutationObserver(schedule)
+  observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'poster', 'href'] })
+  try {
+    new PerformanceObserver(schedule).observe({ type: 'resource', buffered: true })
+  } catch {
+    // 旧内核没有 PerformanceObserver 时，仍会由 DOM 变化触发扫描。
+  }
+  for (const type of ['play', 'playing', 'loadeddata', 'canplay', 'loadedmetadata', 'durationchange']) {
+    document.addEventListener(type, schedule, true)
+  }
+  window.addEventListener('popstate', schedule)
+  window.addEventListener('hashchange', schedule)
+}
+
+/* ------------------------------- 主进程的请求 ------------------------------- */
+
+ipcRenderer.on(PAGE_CHANNEL.capture, (_event, payload: { url?: unknown }) => {
+  const url = typeof payload?.url === 'string' ? payload.url : ''
+  let reply: PageCaptureReply | null = null
+  if (url) {
+    for (const video of document.querySelectorAll('video')) {
+      if (videoUrl(video) !== url) continue
+      reply = { url, thumb: thumbFor(video, url), rect: viewportRect(video), top: isTopFrame }
+      break
+    }
+  }
+  // 请求会发到页面的每个框架。内嵌框架里没有这个视频时不出声，免得抢在真正包含它的框架之前回答。
+  if (reply) ipcRenderer.send(PAGE_CHANNEL.thumb, reply)
+  else if (isTopFrame && url) ipcRenderer.send(PAGE_CHANNEL.thumb, { url, thumb: null, rect: null, top: true })
+})
+
+ipcRenderer.on(PAGE_CHANNEL.scan, () => publish(true))
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', start, { once: true })
+} else {
+  start()
+}

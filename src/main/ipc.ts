@@ -1,0 +1,271 @@
+import { installDecoder } from './downloads/decoder'
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { mkdirSync } from 'node:fs'
+import { IPC } from '../shared/types'
+import type { FfmpegInfo, InvokeApi, SendApi, Settings } from '../shared/types'
+import { PAGE_CHANNEL, type PageCaptureReply, type PageReport } from '../shared/page'
+import type { Browser } from './browser'
+import type { DownloadManager } from './downloads/manager'
+import { describeError } from './http'
+import { log } from './log'
+import type { SettingsStore } from './settings'
+import type { TranscribeManager } from './transcribe/manager'
+import type { VideoRegistry } from './videoRegistry'
+
+type InvokeHandlers = {
+  [K in keyof InvokeApi]: (
+    event: IpcMainInvokeEvent,
+    ...args: InvokeApi[K]['args']
+  ) => InvokeApi[K]['result'] | Promise<InvokeApi[K]['result']>
+}
+
+type SendHandlers = { [K in keyof SendApi]: (...args: SendApi[K]) => void }
+
+export interface IpcDeps {
+  browser: Browser
+  registry: VideoRegistry
+  settings: SettingsStore
+  downloads: DownloadManager
+  transcribe: TranscribeManager
+  ffmpegInfo: () => FfmpegInfo
+  /** 设置里的 ffmpeg 路径变化后重新探测 */
+  refreshFfmpeg: (configured: string) => Promise<FfmpegInfo>
+  broadcastSettings: () => void
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/** 「转写本地文件」的文件选择框里列出的扩展名。 */
+const MEDIA_EXTENSIONS = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'ts', 'm4v', 'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus']
+
+export function registerIpc(deps: IpcDeps): void {
+  const { browser, registry, settings, downloads } = deps
+
+  /** 对外暴露的设置：downloadDir 永远是解析后的实际目录。 */
+  const publicSettings = (): Settings => ({ ...settings.get(), downloadDir: settings.downloadDir })
+
+  const activeWcId = (): number | null => browser.activeTab?.wc.id ?? null
+
+  /** 文件对话框挂在发起请求的窗口上，避免弹到别的窗口后面。 */
+  const pickFile = async (
+    event: IpcMainInvokeEvent,
+    options: Electron.OpenDialogOptions
+  ): Promise<Electron.OpenDialogReturnValue> => {
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? browser.window
+    return parent && !parent.isDestroyed() ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options)
+  }
+
+  const invokeHandlers: InvokeHandlers = {
+    'app.snapshot': () => ({
+      tabs: browser.tabsState(),
+      videos: browser.videosState(activeWcId()),
+      downloads: downloads.list(),
+      settings: publicSettings(),
+      ffmpeg: deps.ffmpegInfo(),
+      transcribe: deps.transcribe.state(),
+      appVersion: app.getVersion()
+    }),
+
+    'videos.list': () => browser.videosState(activeWcId()),
+
+    'videos.rename': (_event, id, name) => {
+      if (typeof id !== 'string' || typeof name !== 'string') throw new Error('参数无效')
+      return registry.rename(activeWcId(), id, name)
+    },
+
+    'downloads.add': (_event, videoId, options) => {
+      const wcId = activeWcId()
+      const entry = typeof videoId === 'string' ? registry.get(wcId, videoId) : undefined
+      if (!entry) throw new Error('该视频已不在当前页面中，请刷新列表后重试')
+      return downloads.add(registry.toItem(entry), browser.urlOf(wcId), options ?? {})
+    },
+
+    'downloads.control': (_event, action, id) => {
+      downloads.control(action, id)
+    },
+
+    'downloads.clearFinished': () => {
+      downloads.clearFinished()
+    },
+
+    'downloads.openFile': async (_event, id) => {
+      await downloads.openFile(id)
+    },
+
+    'downloads.showInFolder': (_event, id) => {
+      downloads.showInFolder(id)
+    },
+
+    'settings.update': async (_event, patch) => {
+      const next = settings.update(patch as Record<string, unknown>)
+      deps.broadcastSettings()
+      // ffmpeg 路径变了就重新探测，探测结果通过 ffmpeg 事件推送，这里不阻塞设置的返回。
+      if (patch && typeof patch === 'object' && 'ffmpegPath' in patch) {
+        void deps.refreshFfmpeg(next.ffmpegPath).then((info) => browser.send('ffmpeg', info))
+      }
+      return { ...next, downloadDir: settings.downloadDir }
+    },
+
+    'settings.chooseDir': async (event) => {
+      const { canceled, filePaths } = await pickFile(event, {
+        title: '选择下载文件夹',
+        defaultPath: settings.downloadDir,
+        properties: ['openDirectory', 'createDirectory']
+      })
+      const dir = filePaths[0]
+      if (canceled || !dir) return null
+      settings.update({ downloadDir: dir })
+      deps.broadcastSettings()
+      return settings.downloadDir
+    },
+
+    'settings.chooseFfmpeg': async (event) => {
+      const { canceled, filePaths } = await pickFile(event, {
+        title: '选择 ffmpeg 可执行文件',
+        defaultPath: settings.get().ffmpegPath || undefined,
+        properties: ['openFile'],
+        ...(process.platform === 'win32' ? { filters: [{ name: '程序', extensions: ['exe'] }] } : {})
+      })
+      if (canceled || !filePaths[0]) return deps.ffmpegInfo()
+      settings.update({ ffmpegPath: filePaths[0] })
+      const info = await deps.refreshFfmpeg(filePaths[0])
+      deps.broadcastSettings()
+      return info
+    },
+
+    'settings.openDir': async () => {
+      const dir = settings.downloadDir
+      mkdirSync(dir, { recursive: true })
+      const error = await shell.openPath(dir)
+      if (error) throw new Error(error)
+    },
+
+    'shell.openExternal': async (_event, url) => {
+      if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('只允许打开 http / https 链接')
+      await shell.openExternal(url)
+    },
+
+    /* --------------------------------- 转写 -------------------------------- */
+
+    'transcribe.startVideo': (_event, videoId) => {
+      const wcId = activeWcId()
+      const entry = typeof videoId === 'string' ? registry.get(wcId, videoId) : undefined
+      if (!entry) throw new Error('该视频已不在当前页面中，请刷新列表后重试')
+      return deps.transcribe.startVideo(registry.toItem(entry), browser.urlOf(wcId))
+    },
+
+    'transcribe.startFile': (_event, path) => deps.transcribe.startFile(String(path)),
+
+    'transcribe.startDownload': (_event, id) => {
+      const task = downloads.list().find((item) => item.id === Number(id))
+      const file = task?.files[0]
+      if (!task || task.status !== 'completed' || !file) throw new Error('这个下载还没有完成，没法转写')
+      return deps.transcribe.startFile(file)
+    },
+
+    'transcribe.pickFile': async (event) => {
+      const { canceled, filePaths } = await pickFile(event, {
+        title: '选择要转写的视频或音频',
+        properties: ['openFile'],
+        filters: [{ name: '视频和音频', extensions: MEDIA_EXTENSIONS }]
+      })
+      if (canceled || !filePaths[0]) return null
+      return deps.transcribe.startFile(filePaths[0])
+    },
+
+    'transcribe.load': (_event, id) => deps.transcribe.load(String(id)),
+    'transcribe.control': (_event, action, id) => deps.transcribe.control(action, String(id)),
+    'transcribe.clearFinished': () => deps.transcribe.clearFinished(),
+    'settings.downloadModel': (_event, id) => deps.transcribe.downloadModel(id),
+    'settings.pauseModel': (_event, id) => deps.transcribe.pauseModel(id),
+    'settings.downloadDecoder': async () => {
+      await installDecoder()
+      await deps.refreshFfmpeg(settings.get().ffmpegPath)
+      browser.send('transcribe', deps.transcribe.state())
+    },
+    'transcribe.selectModel': (_event, id) => deps.transcribe.selectModel(id),
+    'transcribe.selectLanguage': (_event, language) => deps.transcribe.selectLanguage(language),
+
+    'transcribe.exportFile': async (event, id, format) => {
+      const job = deps.transcribe.load(String(id))
+      if (!job) throw new Error('这条转写记录已经不在了')
+      const parent = BrowserWindow.fromWebContents(event.sender) ?? browser.window
+      const base = job.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 80) || '转写'
+      const options: Electron.SaveDialogOptions = {
+        title: '导出转写结果',
+        defaultPath: `${base}.${format}`,
+        filters: [{ name: format === 'srt' ? '字幕文件' : '文本文件', extensions: [format] }]
+      }
+      const { canceled, filePath } = parent && !parent.isDestroyed() ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options)
+      if (canceled || !filePath) return null
+      await deps.transcribe.exportFile(job.id, format, filePath)
+      return filePath
+    }
+  }
+
+  const sendHandlers: SendHandlers = {
+    'tabs.create': (url) => void browser.newTab(typeof url === 'string' && url ? url : undefined),
+    'tabs.close': (id) => browser.closeTab(Number(id)),
+    'tabs.activate': (id) => browser.activateTab(Number(id)),
+    'nav.go': (input) => browser.navigate(String(input ?? '')),
+    'nav.back': () => browser.goBack(),
+    'nav.forward': () => browser.goForward(),
+    'nav.reload': (ignoreCache) => browser.reload(!!ignoreCache),
+    'nav.stop': () => browser.stop(),
+    'nav.home': () => browser.loadHome(),
+    'view.setSlotRect': (rect) => {
+      if (rect && [rect.x, rect.y, rect.width, rect.height].every((n) => typeof n === 'number' && Number.isFinite(n))) {
+        browser.setSlotRect({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
+      }
+    },
+    'view.focus': () => browser.focusActiveView(),
+    'videos.rescan': () => browser.rescan()
+  }
+
+  const shellWc = (): Electron.WebContents | null => {
+    const wc = deps.browser.window?.webContents
+    return wc && !wc.isDestroyed() ? wc : null
+  }
+
+  ipcMain.handle(IPC.invoke, async (event, method: string, ...args: unknown[]) => {
+    if (event.sender !== shellWc()) throw new Error('不允许的调用来源')
+    const handler = (invokeHandlers as Record<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>)[method]
+    if (typeof handler !== 'function') throw new Error(`未知的调用：${String(method)}`)
+    try {
+      return await handler(event, ...args)
+    } catch (err) {
+      throw new Error(errorMessage(err))
+    }
+  })
+
+  ipcMain.on(IPC.send, (event, method: string, ...args: unknown[]) => {
+    if (event.sender !== shellWc()) return
+    const handler = (sendHandlers as Record<string, (...args: unknown[]) => void>)[method]
+    if (typeof handler !== 'function') return
+    try {
+      handler(...args)
+    } catch (err) {
+      log.error('ipc', `${method} 失败：${describeError(err)}`)
+    }
+  })
+
+  // 页面脚本运行在隔离世界里，只有本程序的 preload 能发出这两个消息；仍要求来源是某个标签页。
+  ipcMain.on(PAGE_CHANNEL.report, (event, report: PageReport) => {
+    if (!browser.tabByWc(event.sender.id)) return
+    try {
+      browser.handlePageReport(event.sender.id, report)
+    } catch (err) {
+      log.error('ipc', `页面报告处理失败：${describeError(err)}`)
+    }
+  })
+  ipcMain.on(PAGE_CHANNEL.thumb, (event, reply: PageCaptureReply) => {
+    if (!browser.tabByWc(event.sender.id)) return
+    try {
+      browser.handlePageThumb(event.sender.id, reply)
+    } catch (err) {
+      log.error('ipc', `缩略图回执处理失败：${describeError(err)}`)
+    }
+  })
+}

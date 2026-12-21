@@ -1,0 +1,26 @@
+appId: io.github.qiqian0517.courseneedme
+productName: CourseNeedMe
+artifactName: CourseNeedMe-${version}-${os}-${arch}.${ext}
+directories:
+  output: release
+files:
+  - out/**/*
+  - LICENSE
+  - THIRD_PARTY_NOTICES.md
+  - "!**/*.map"
+  - "!**/*.onnx"
+  - "!**/ffmpeg-static/**"
+asarUnpack:
+  - node_modules/sherpa-onnx-*/**/*
+npmRebuild: false
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  target: AppImage
+  category: AudioVideo
+mac:
+  target: dmg
+  category: public.app-category.education

@@ -1,0 +1,454 @@
+/**
+ * 转写任务：排队、运行、保存结果。
+ * 同一时间只转写一个（识别很吃处理器），其余的排队等待。结果保存在用户数据目录里，重启应用后还在。
+ */
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { promises as fs } from 'node:fs'
+import { basename, join } from 'node:path'
+import type {
+  TranscriptFormat,
+  TranscribeAction,
+  TranscribeJob,
+  TranscribeJobInfo,
+  TranscribeLanguage,
+  TranscribeModelId,
+  TranscribeModelInfo,
+  TranscribeSegment,
+  TranscribeState,
+  TranscribeStatus,
+  VideoItem
+} from '../../shared/types'
+import { removeDir } from '../downloads/engines'
+import { describeError, type HttpService } from '../http'
+import { log } from '../log'
+import { toSrt, toText } from './formats'
+import { defaultModel, MODELS, ModelStore, specOf } from './models'
+import { transcribe, type TranscribeProgress } from './pipeline'
+import { createRecognizer, engineAvailable, type Recognizer } from './recognizer'
+import { aborted, createSource, TranscribeAbortError, type SourceInput } from './sources'
+
+export interface TranscribeDeps {
+  store: ModelStore
+  http: HttpService
+  /** 解码用的 ffmpeg 的路径；找不到时为 null */
+  decoderPath: () => string | null
+  /** 给人看的说明，例如「ffmpeg 6.1.1（应用自带）」 */
+  decoderLabel: () => string | null
+  /** 转写过程中临时文件的存放处 */
+  workRoot: string
+  /** 结果保存的位置 */
+  stateFile: string
+  onState: (state: TranscribeState) => void
+  /** 正在转写的那条记录（带逐句内容） */
+  onJob: (job: TranscribeJob) => void
+}
+
+interface Job {
+  id: string
+  title: string
+  /** 来源地址，或本地文件的路径 */
+  source: string
+  pageUrl: string
+  model: TranscribeModelId
+  status: TranscribeStatus
+  percent: number | null
+  detail: string | null
+  error: string | null
+  /** 已识别出的音频时长（秒） */
+  duration: number
+  segments: TranscribeSegment[]
+  createdAt: number
+  finishedAt: number | null
+  /** 重新转写时用来重建数据来源 */
+  input: SourceInput | null
+  /** 运行结束后把这条记录删掉（转写进行中被点了「移除」） */
+  removeAfterRun: boolean
+  /** 这一次有没有先存临时文件 */
+  usedTempFile: boolean
+}
+
+interface StoredData {
+  version?: number
+  selectedModel?: string
+  language?: string
+  jobs?: Job[]
+}
+
+const ACTIVE: TranscribeStatus[] = ['waiting', 'running']
+const MAX_JOBS = 200
+/** 识别器多久没用就从内存里放掉 */
+const IDLE_RELEASE_MS = 10 * 60 * 1000
+const isActive = (status: TranscribeStatus): boolean => ACTIVE.includes(status)
+
+export class TranscribeManager {
+  private jobs: Job[] = []
+  private selectedModel: TranscribeModelId = defaultModel()
+  private language: TranscribeLanguage = 'zh'
+  private readonly downloads = new Map<TranscribeModelId, AbortController>()
+  private readonly modelErrors = new Map<TranscribeModelId, string>()
+  private current: { id: string; controller: AbortController } | null = null
+  private recognizer: Recognizer | null = null
+  private idleTimer: NodeJS.Timeout | null = null
+  private saveTimer: NodeJS.Timeout | null = null
+  private emitTimer: NodeJS.Timeout | null = null
+  private closed = false
+
+  constructor(private readonly deps: TranscribeDeps) {
+    this.restore()
+    // 上次运行留下的临时文件没用了。
+    void removeDir(this.deps.workRoot)
+  }
+
+  /* ---------------------------------- 读取 ---------------------------------- */
+
+  private info(job: Job): TranscribeJobInfo {
+    const { id, title, source, pageUrl, model, status, percent, detail, error, duration, segments, createdAt, finishedAt } = job
+    return { id, title, source, pageUrl, model, status, percent, detail, error, duration, segmentCount: segments.length, createdAt, finishedAt }
+  }
+
+  private full(job: Job): TranscribeJob {
+    return { ...this.info(job), segments: [...job.segments], usedTempFile: job.usedTempFile }
+  }
+
+  state(): TranscribeState {
+    return {
+      jobs: this.jobs.map((job) => this.info(job)),
+      models: MODELS.map((model): TranscribeModelInfo => {
+        const status = this.deps.store.status(model.id)
+        return {
+          id: model.id,
+          label: model.label,
+          hint: model.hint,
+          sizeBytes: status.total,
+          received: status.received,
+          downloading: this.downloads.has(model.id),
+          error: this.modelErrors.get(model.id) ?? null,
+          ready: status.ready
+        }
+      }),
+      selectedModel: this.selectedModel,
+      language: this.language,
+      canDecode: this.canDecode(),
+      decoder: this.deps.decoderLabel()
+    }
+  }
+
+  private canDecode(): boolean {
+    return !!this.deps.decoderPath() && engineAvailable()
+  }
+
+  load(id: string): TranscribeJob | null {
+    const job = this.jobs.find((item) => item.id === id)
+    return job ? this.full(job) : null
+  }
+
+  /* --------------------------------- 新任务 --------------------------------- */
+
+  startVideo(video: VideoItem, pageUrl: string): TranscribeJobInfo {
+    if (video.drm) throw new Error('这个视频受 DRM 保护，没法转写')
+    const existing = this.jobs.find((job) => job.input?.url === video.url && isActive(job.status))
+    if (existing) return this.info(existing)
+    return this.enqueue({ kind: video.kind, url: video.url, pageUrl, duration: video.duration ?? null }, video.name, video.url)
+  }
+
+  startFile(path: string): TranscribeJobInfo {
+    const existing = this.jobs.find((job) => job.input?.url === path && isActive(job.status))
+    if (existing) return this.info(existing)
+    return this.enqueue({ kind: 'local', url: path, pageUrl: '', duration: null }, basename(path), path)
+  }
+
+  private enqueue(input: SourceInput, title: string, source: string): TranscribeJobInfo {
+    if (this.closed) throw new Error('应用正在退出')
+    this.requireModel(this.selectedModel)
+    if (!this.canDecode()) throw new Error(this.deps.decoderPath() ? '识别引擎没能加载，请重新安装依赖后再试' : '请先在设置中配置 FFmpeg')
+    const job: Job = {
+      id: randomUUID(),
+      title,
+      source,
+      pageUrl: input.pageUrl,
+      model: this.selectedModel,
+      status: 'waiting',
+      percent: null,
+      detail: '排队中',
+      error: null,
+      duration: 0,
+      segments: [],
+      createdAt: Date.now(),
+      finishedAt: null,
+      input,
+      removeAfterRun: false,
+      usedTempFile: false
+    }
+    this.jobs.unshift(job)
+    this.queueSave()
+    this.scheduleEmit(job)
+    this.pump()
+    return this.info(job)
+  }
+
+  /** 没有任务在转写、又有任务在等时，开始转写下一个。 */
+  private pump(): void {
+    if (this.current || this.closed) return
+    const job = this.jobs.find((item) => item.status === 'waiting')
+    if (job) void this.run(job)
+  }
+
+  /* ---------------------------------- 运行 ---------------------------------- */
+
+  private async run(job: Job): Promise<void> {
+    const controller = new AbortController()
+    this.current = { id: job.id, controller }
+    Object.assign(job, { status: 'running', percent: null, error: null, detail: '正在准备', duration: 0, finishedAt: null, segments: [], usedTempFile: false })
+    this.scheduleEmit(job)
+    try {
+      job.detail = '正在准备识别模型'
+      this.scheduleEmit(job)
+      this.requireModel(job.model)
+      if (controller.signal.aborted) throw aborted()
+      const decoder = this.deps.decoderPath()
+      if (!decoder) throw new Error('请先在设置中配置 FFmpeg')
+      const recognizer = await this.getRecognizer(job.model)
+      job.detail = '正在读取视频信息'
+      this.scheduleEmit(job)
+      const source = await createSource(job.input as SourceInput, this.deps.http)
+      job.detail = '正在转写'
+      const result = await transcribe(source, recognizer, decoder, {
+        signal: controller.signal,
+        tempFile: join(this.deps.workRoot, job.id, 'source'),
+        onProgress: (progress: TranscribeProgress) => {
+          job.percent = progress.total ? Math.min(99, (progress.done / progress.total) * 100) : null
+          job.duration = progress.seconds
+          this.scheduleEmit(job)
+        }
+      })
+      if (controller.signal.aborted) throw aborted()
+      job.segments = result.segments
+      job.duration = result.seconds
+      job.usedTempFile = result.usedTempFile
+      job.status = 'done'
+      job.percent = 100
+    } catch (err) {
+      if (err instanceof TranscribeAbortError || controller.signal.aborted) {
+        job.status = 'cancelled'
+        job.error = null
+        // 取消时已经识别出来的内容留着，至少前面的部分是有用的。
+      } else {
+        job.status = 'error'
+        job.error = describeError(err)
+        log.error('transcribe', `转写失败「${job.title}」：${job.error}`)
+      }
+    } finally {
+      job.detail = null
+      job.finishedAt = Date.now()
+      void removeDir(join(this.deps.workRoot, job.id))
+      this.current = null
+      if (job.removeAfterRun) this.jobs.splice(this.jobs.indexOf(job), 1)
+      this.queueSave()
+      // 把这条记录的最终状态也推给界面（它可能正被打开着），除非它已经被删掉了。
+      this.scheduleEmit(job.removeAfterRun ? undefined : job)
+      this.pump()
+    }
+  }
+
+  private requireModel(id: TranscribeModelId): void {
+    if (!this.deps.store.status(id).ready) {
+      throw new Error(`请先到「设置 → 转写模型」下载 ${specOf(id)?.label ?? id}`)
+    }
+  }
+
+  /** 只有设置页的显式操作会发起模型下载。每个模型独立暂停和续传。 */
+  async downloadModel(id: TranscribeModelId): Promise<void> {
+    if (!specOf(id)) throw new Error('未知的识别模型')
+    if (this.closed || this.downloads.has(id) || this.deps.store.status(id).ready) return
+    const controller = new AbortController()
+    this.downloads.set(id, controller)
+    this.modelErrors.delete(id)
+    this.scheduleEmit()
+    try {
+      await this.deps.store.download(id, () => this.scheduleEmit(), controller.signal)
+      // 首次安装即可使用，已有可用选择时保留用户的偏好。
+      if (!this.deps.store.status(this.selectedModel).ready) this.selectModel(id)
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        this.modelErrors.set(id, describeError(err))
+        log.error('transcribe', `下载模型 ${id} 失败：${describeError(err)}`)
+      }
+    } finally {
+      this.downloads.delete(id)
+      this.scheduleEmit()
+    }
+  }
+
+  pauseModel(id: TranscribeModelId): void {
+    this.downloads.get(id)?.abort()
+  }
+
+  /** 取模型的识别器。同一个模型的识别器留在内存里重复用，换模型或长时间不用时重新加载。 */
+  private async getRecognizer(id: TranscribeModelId): Promise<Recognizer> {
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = setTimeout(() => {
+      this.recognizer = null
+    }, IDLE_RELEASE_MS)
+    if (this.recognizer?.model === id && this.recognizer.language === this.language) return this.recognizer
+    this.recognizer = null
+    const created = await createRecognizer(id, this.deps.store.dir(id), this.language)
+    this.recognizer = created
+    return created
+  }
+
+  /* --------------------------------- 用户操作 --------------------------------- */
+
+  control(action: TranscribeAction, id: string): void {
+    const job = this.jobs.find((item) => item.id === id)
+    if (!job) return
+    switch (action) {
+      case 'cancel':
+        if (job.status === 'waiting') {
+          job.status = 'cancelled'
+          job.detail = null
+          job.finishedAt = Date.now()
+        } else if (job.status === 'running' && this.current?.id === id) {
+          job.detail = '正在停止'
+          this.current.controller.abort()
+          this.scheduleEmit(job)
+        } else return
+        break
+      case 'retry':
+        if (isActive(job.status) || !job.input) return
+        this.requireModel(job.model)
+        Object.assign(job, { status: 'waiting', percent: null, detail: '排队中', error: null, duration: 0, segments: [], finishedAt: null })
+        this.pump()
+        break
+      case 'remove':
+        if (job.status === 'running' && this.current?.id === id) {
+          // 等它停下来再删，见 run() 的收尾。
+          job.removeAfterRun = true
+          this.current.controller.abort()
+          this.scheduleEmit(job)
+        } else {
+          if (isActive(job.status)) return
+          this.jobs.splice(this.jobs.indexOf(job), 1)
+        }
+        break
+    }
+    this.queueSave()
+    this.scheduleEmit()
+  }
+
+  clearFinished(): void {
+    this.jobs = this.jobs.filter((job) => isActive(job.status))
+    this.queueSave()
+    this.scheduleEmit()
+  }
+
+  selectModel(id: string): void {
+    const spec = specOf(id)
+    if (!spec) return
+    this.selectedModel = spec.id
+    this.queueSave()
+    this.scheduleEmit()
+  }
+
+  selectLanguage(language: string): void {
+    if (!LANGUAGES.includes(language as TranscribeLanguage)) return
+    this.language = language as TranscribeLanguage
+    this.queueSave()
+    this.scheduleEmit()
+  }
+
+  /** 把结果写成文件。 */
+  async exportFile(id: string, format: TranscriptFormat, file: string): Promise<void> {
+    const job = this.jobs.find((item) => item.id === id)
+    if (!job) throw new Error('这条转写记录已经不在了')
+    const text = format === 'srt' ? toSrt(job.segments) : toText(job.segments)
+    await fs.writeFile(file, text, 'utf8')
+  }
+
+  /** 退出前：停掉正在进行的转写，把结果立刻写盘。 */
+  shutdown(): void {
+    this.closed = true
+    this.current?.controller.abort()
+    for (const download of this.downloads.values()) download.abort()
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
+    this.saveNow()
+  }
+
+  /* ---------------------------------- 保存 ---------------------------------- */
+
+  /** 把上次保存的结果读回来。 */
+  private restore(): void {
+    try {
+      const data = JSON.parse(readFileSync(this.deps.stateFile, 'utf8')) as StoredData
+      const picked = specOf(data.selectedModel ?? '')?.id
+      if (picked) this.selectedModel = picked
+      if (LANGUAGES.includes(data.language as TranscribeLanguage)) this.language = data.language as TranscribeLanguage
+      for (const raw of Array.isArray(data.jobs) ? data.jobs : []) {
+        if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') continue
+        const job: Job = {
+          id: raw.id,
+          title: typeof raw.title === 'string' ? raw.title : '未命名',
+          source: typeof raw.source === 'string' ? raw.source : '',
+          pageUrl: typeof raw.pageUrl === 'string' ? raw.pageUrl : '',
+          model: specOf(raw.model) ? raw.model : defaultModel(),
+          status: isActive(raw.status) ? 'error' : raw.status,
+          percent: null,
+          detail: null,
+          error: isActive(raw.status) ? '应用关闭时转写被中断，可以重试' : typeof raw.error === 'string' ? raw.error : null,
+          duration: typeof raw.duration === 'number' ? raw.duration : 0,
+          segments: Array.isArray(raw.segments) ? raw.segments.filter(isSegment) : [],
+          createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+          finishedAt: typeof raw.finishedAt === 'number' ? raw.finishedAt : null,
+          input: raw.input && typeof raw.input === 'object' ? (raw.input as SourceInput) : null,
+          removeAfterRun: false,
+          usedTempFile: raw.usedTempFile === true
+        }
+        if (['done', 'error', 'cancelled'].includes(job.status)) this.jobs.push(job)
+      }
+    } catch {
+      // 第一次运行，或者文件读不出来：从空列表开始。
+    }
+  }
+
+  private queueSave(): void {
+    if (this.saveTimer) return
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null
+      this.saveNow()
+    }, 400)
+  }
+
+  private saveNow(): void {
+    // 只留最近的一批记录，免得文件越长越大。
+    while (this.jobs.length > MAX_JOBS) {
+      const index = this.jobs.map((job) => job.status).lastIndexOf('done')
+      this.jobs.splice(index >= 0 ? index : this.jobs.length - 1, 1)
+    }
+    const data: StoredData = { version: 1, selectedModel: this.selectedModel, language: this.language, jobs: this.jobs }
+    const tmp = `${this.deps.stateFile}.tmp`
+    void fs
+      .writeFile(tmp, JSON.stringify(data), 'utf8')
+      .then(() => fs.rename(tmp, this.deps.stateFile))
+      .catch((err: unknown) => log.warn('transcribe', `保存转写结果失败：${describeError(err)}`))
+  }
+
+  private scheduleEmit(job?: Job): void {
+    if (this.emitTimer) return
+    this.emitTimer = setTimeout(() => {
+      this.emitTimer = null
+      this.deps.onState(this.state())
+      if (job) this.deps.onJob(this.full(job))
+    }, 150)
+  }
+}
+
+const LANGUAGES: readonly string[] = ['zh', 'en', 'yue', 'ja', 'ko', 'de', 'fr', 'es', 'ru']
+
+function isSegment(value: unknown): value is TranscribeSegment {
+  if (!value || typeof value !== 'object') return false
+  const segment = value as Record<string, unknown>
+  return typeof segment.start === 'number' && typeof segment.end === 'number' && typeof segment.text === 'string'
+}

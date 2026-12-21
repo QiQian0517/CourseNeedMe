@@ -1,0 +1,253 @@
+import { app, BrowserWindow, dialog, Menu, session, type Session } from 'electron'
+import { join } from 'node:path'
+import type { FfmpegInfo, ToastLevel } from '../shared/types'
+import { Browser } from './browser'
+import { decoderInfo, describeDecoder, detectFfmpeg, locateDecoder } from './downloads/ffmpeg'
+import { DownloadManager } from './downloads/manager'
+import { headerValue, HttpService } from './http'
+import { registerIpc } from './ipc'
+import { log } from './log'
+import { SettingsStore } from './settings'
+import { ModelStore } from './transcribe/models'
+import { TranscribeManager } from './transcribe/manager'
+import { VideoRegistry } from './videoRegistry'
+
+/** 网页使用独立的持久化会话：登录状态、缓存与界面层互不影响。 */
+const BROWSER_PARTITION = 'persist:browser'
+
+let downloads: DownloadManager | null = null
+let transcribe: TranscribeManager | null = null
+let quitting = false
+
+// 沿用旧版数据目录，升级后保留已下载的模型、设置和历史。
+app.setPath('userData', join(app.getPath('appData'), 'videodownloader'))
+// 冒烟测试使用独立的用户数据目录，不触碰真实的设置与浏览数据。
+if (process.env.VD_SMOKE_USERDATA) app.setPath('userData', process.env.VD_SMOKE_USERDATA)
+log.init(join(app.getPath('userData'), 'logs'))
+
+// 同一时间只运行一个实例；再次启动时把已有窗口带到前台。
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win) return
+    if (win.isMinimized()) win.restore()
+    win.focus()
+  })
+
+  app.on('before-quit', (event) => {
+    if (!downloads || quitting) return
+    // 先停掉进行中的下载并清理中间文件，再真正退出。
+    event.preventDefault()
+    quitting = true
+    transcribe?.shutdown()
+    void downloads.shutdown().finally(() => app.quit())
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+
+  process.on('unhandledRejection', (reason) => {
+    const text = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)
+    console.error('[main] 未处理的 Promise 拒绝:', reason)
+    log.error('main', `未处理的 Promise 拒绝：${text}`)
+  })
+
+  app.on('will-quit', () => {
+    log.info('app', '退出')
+  })
+
+  app.whenReady().then(async () => {
+    Menu.setApplicationMenu(null)
+    app.setAppUserModelId('io.github.qiqian0517.courseneedme')
+
+    const settings = new SettingsStore(join(app.getPath('userData'), 'settings.json'))
+    log.info('app', `启动：版本 ${app.getVersion()}，下载目录 ${settings.downloadDir}`)
+    const browserSession = session.fromPartition(BROWSER_PARTITION)
+    // 很多站点会拦截带 Electron 标识的 UA，这里只保留与 Chrome 一致的部分。
+    browserSession.setUserAgent(cleanUserAgent(browserSession.getUserAgent()))
+
+    const http = new HttpService(browserSession)
+    let ffmpegInfo: FfmpegInfo = { path: null, source: null, version: null }
+    let decoderLabel: string | null = null
+    const refreshFfmpeg = async (configured: string): Promise<FfmpegInfo> => {
+      ffmpegInfo = await detectFfmpeg(configured)
+      // 转写用的解码程序可能是另一份（应用自带的），它的说明单独更新。
+      decoderLabel = describeDecoder(await decoderInfo(configured))
+      if (transcribe) browser?.send('transcribe', transcribe.state())
+      return ffmpegInfo
+    }
+
+    let browser: Browser | null = null
+    const notify = (level: ToastLevel, message: string): void => browser?.send('toast', { level, message })
+    const downloadManager = new DownloadManager({
+      http,
+      settings,
+      notify,
+      onChange: () => browser?.send('downloads', downloadManager.list()),
+      currentUrl: (videoId) => registry.currentUrl(videoId),
+      onRefused: (videoId, message) => registry.markStale(videoId, message)
+    })
+    downloads = downloadManager
+
+    const registry = new VideoRegistry({
+      http: () => http,
+      pageTitle: (wcId) => browser?.pageTitle(wcId) ?? '',
+      pageUrl: (wcId) => browser?.urlOf(wcId) ?? '',
+      captureThumb: (wcId, entry) => browser?.captureThumb(wcId, entry) ?? Promise.resolve(null),
+      onChange: (wcId) => browser?.onVideosChanged(wcId)
+    })
+
+    browser = new Browser(browserSession, { settings, registry, downloads: downloadManager, notify })
+
+    // 转写：在本机把视频里的语音识别成文字。模型在设置中按需下载；冒烟测试用已经准备好的模型目录。
+    const transcribeManager = new TranscribeManager({
+      store: new ModelStore(process.env.VD_SMOKE_MODELS ?? join(app.getPath('userData'), 'asr-models')),
+      http,
+      decoderPath: () => locateDecoder(settings.get().ffmpegPath)?.path ?? null,
+      decoderLabel: () => decoderLabel,
+      workRoot: join(app.getPath('userData'), 'transcribe-tmp'),
+      stateFile: join(app.getPath('userData'), 'transcripts.json'),
+      onState: (state) => browser?.send('transcribe', state),
+      onJob: (job) => browser?.send('transcribe.job', job)
+    })
+    transcribe = transcribeManager
+    const publicSettings = () => ({ ...settings.get(), downloadDir: settings.downloadDir })
+
+    registerIpc({
+      browser,
+      registry,
+      settings,
+      downloads: downloadManager,
+      transcribe: transcribeManager,
+      ffmpegInfo: () => ffmpegInfo,
+      refreshFfmpeg,
+      broadcastSettings: () => browser?.send('settings', publicSettings())
+    })
+    installNetworkSniffer(browserSession, registry)
+    installPermissionHandler(browserSession)
+
+    // 网页自己发起的下载（点击下载链接、另存为等）不弹系统对话框，统一进入下载任务列表。
+    browserSession.on('will-download', (_event, item, wc) => {
+      downloadManager.attachBrowserItem(item, wc && !wc.isDestroyed() ? wc.getURL() : '')
+    })
+
+    browser.createWindow()
+    browser.newTab()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) browser?.createWindow()
+    })
+
+    await downloadManager.sweep()
+    await refreshFfmpeg(settings.get().ffmpegPath)
+    browser.send('ffmpeg', ffmpegInfo)
+    // 转写状态平时只在变化时推送，启动后先推一次，界面才知道功能可不可用。
+    browser.send('transcribe', transcribeManager.state())
+
+    if (process.argv.includes('--smoke')) {
+      const { runSmoke } = await import('./smoke')
+      await runSmoke({ browser, registry, downloads: downloadManager, http, settings, transcribe: transcribeManager })
+    }
+  })
+}
+
+/** 监听所有响应头，把视频、播放列表识别出来交给登记表。 */
+function installNetworkSniffer(ses: Session, registry: VideoRegistry): void {
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    try {
+      // 没有 webContentsId 的是主进程自己的请求；出错状态码的响应不含可用的媒体信息。
+      if (details.webContentsId && details.statusCode > 0 && details.statusCode < 400) {
+        const headers = details.responseHeaders ?? {}
+        const contentRange = /\/(\d+|\*)\s*$/i.exec(headerValue(headers, 'content-range') ?? '')
+        const contentLength = Number(headerValue(headers, 'content-length'))
+        const length = contentRange?.[1] === '*' ? null : Number(contentRange?.[1]) || (contentLength > 0 ? contentLength : null)
+        registry.applyNetwork(details.webContentsId, details.url, headerValue(headers, 'content-type') ?? undefined, {
+          referrer: details.referrer || null,
+          length
+        })
+      }
+    } catch {
+      // 嗅探只是辅助功能，任何异常都不能影响请求本身。
+    }
+    callback({})
+  })
+}
+
+const AUTO_GRANT = new Set(['fullscreen', 'automatic-fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'screen-wake-lock'])
+const AUTO_DENY = new Set([
+  'openExternal',
+  'mediaKeySystem',
+  'display-capture',
+  'captured-surface-control',
+  'background-fetch',
+  'web-app-installation',
+  'payment-handler',
+  'deprecated-sync-clipboard-read'
+])
+const PERMISSION_TEXT: Record<string, string> = {
+  notifications: '发送通知',
+  geolocation: '获取你的位置信息',
+  'geolocation-approximate': '获取大致位置信息',
+  media: '使用摄像头或麦克风',
+  midi: '访问 MIDI 设备',
+  midiSysex: '访问 MIDI 设备',
+  hid: '访问 HID 设备',
+  serial: '访问串口设备',
+  usb: '访问 USB 设备',
+  nfc: '访问 NFC 设备',
+  'smart-card': '访问智能卡',
+  'clipboard-read': '读取剪贴板',
+  'idle-detection': '检测你是否在使用电脑',
+  'persistent-storage': '在本地持久保存数据',
+  sensors: '访问运动传感器',
+  vr: '访问 VR 设备',
+  fileSystem: '读写文件系统',
+  'storage-access': '使用第三方 Cookie',
+  'top-level-storage-access': '使用第三方 Cookie',
+  'local-network': '访问本地网络中的设备',
+  'local-network-access': '访问本地网络中的设备',
+  'loopback-network': '访问本机的其他服务',
+  'window-management': '管理窗口',
+  keyboardLock: '锁定键盘',
+  'system-wake-lock': '阻止系统休眠',
+  'speaker-selection': '选择音频输出设备',
+  'hand-tracking': '访问手部追踪设备',
+  'local-fonts': '读取本机安装的字体'
+}
+
+/** 像普通浏览器一样：无害的直接放行，敏感的询问用户，其余按默认处理。 */
+function installPermissionHandler(ses: Session): void {
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (AUTO_GRANT.has(permission)) return callback(true)
+    if (AUTO_DENY.has(permission)) return callback(false)
+
+    const win = wc.isDestroyed() ? undefined : BrowserWindow.fromWebContents(wc)
+    if (!win) return callback(false)
+    let origin = ''
+    try {
+      origin = new URL(details.requestingUrl).origin
+    } catch {
+      origin = details.requestingUrl
+    }
+    const action = PERMISSION_TEXT[permission] ?? `使用「${permission}」权限`
+    void dialog
+      .showMessageBox(win, {
+        type: 'question',
+        title: '权限请求',
+        message: `${origin} 想要${action}`,
+        detail: `来源页面：${details.requestingUrl}\n\n只有在您信任此网站时才允许。`,
+        buttons: ['拒绝', '允许'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true
+      })
+      .then(({ response }) => callback(response === 1))
+  })
+}
+
+function cleanUserAgent(userAgent: string): string {
+  const appToken = new RegExp(`\\s*${app.getName()}/[\\d.]+`, 'i')
+  return userAgent.replace(/\s*Electron\/[\d.]+/i, '').replace(appToken, '')
+}

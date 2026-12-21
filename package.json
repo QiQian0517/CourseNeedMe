@@ -1,0 +1,43 @@
+{
+  "name": "courseneedme",
+  "version": "1.0.0",
+  "description": "桌面视频下载浏览器与本地语音转写工具",
+  "main": "./out/main/index.js",
+  "private": true,
+  "license": "MIT",
+  "author": "QiQian0517",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.web.json",
+    "setup:fixtures": "node tests/setup-fixtures.mjs",
+    "test:segmenter": "node --experimental-strip-types tests/segmenter.test.mjs",
+    "test:server": "node tests/selfcheck-server.mjs",
+    "test:smoke": "node tests/run-smoke.mjs",
+    "test:smoke:dev": "node tests/run-smoke.mjs --dev",
+    "test": "npm run typecheck && npm run test:segmenter && npm run setup:fixtures && npm run test:server && npm run build && npm run test:smoke",
+    "dist": "npm run build && electron-builder --publish never",
+    "pack": "npm run build && electron-builder --dir --publish never"
+  },
+  "dependencies": {
+    "@fortawesome/fontawesome-free": "^7.3.1",
+    "sherpa-onnx-node": "^2.0.3",
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@vitejs/plugin-vue": "^6.0.11",
+    "electron": "^45.4.1",
+    "electron-vite": "^6.0.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8",
+    "vue-tsc": "^3.3.14",
+    "electron-builder": "26.18.0",
+    "ffmpeg-static": "^5.3.0"
+  },
+  "productName": "CourseNeedMe",
+  "homepage": "https://github.com/QiQian0517/CourseNeedMe",
+  "repository": "github:QiQian0517/CourseNeedMe"
+}

@@ -1,0 +1,416 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { formatBytes } from '@shared/media'
+import type { SearchEngine, TranscribeModelId } from '@shared/types'
+import SideHeader from './SideHeader.vue'
+import { errorMessage, store, toast, updateSettings } from '../../store'
+
+const api = window.api
+const installing = ref(false)
+
+async function installDecoder(): Promise<void> {
+  installing.value = true
+  try {
+    await api.invoke('settings.downloadDecoder')
+    toast('success', '转写解码器已就绪')
+  } catch (err) {
+    toast('error', errorMessage(err))
+  } finally {
+    installing.value = false
+  }
+}
+
+async function modelAction(action: 'settings.downloadModel' | 'settings.pauseModel' | 'transcribe.selectModel', id: TranscribeModelId): Promise<void> {
+  try {
+    await api.invoke(action, id)
+  } catch (err) {
+    toast('error', errorMessage(err))
+  }
+}
+
+const settings = computed(() => store.settings)
+const ffmpeg = computed(() => store.ffmpeg)
+
+const ENGINES: ReadonlyArray<{ id: SearchEngine; label: string }> = [
+  { id: 'bing', label: '必应 Bing' },
+  { id: 'baidu', label: '百度' },
+  { id: 'google', label: 'Google' },
+  { id: 'duckduckgo', label: 'DuckDuckGo' }
+]
+
+const TASK_LIMITS = [1, 2, 3, 4, 5, 6]
+const SEGMENT_LIMITS = [2, 4, 6, 8, 12, 16]
+
+const FFMPEG_SOURCE: Record<string, string> = {
+  setting: '来自设置',
+  env: '来自环境变量 FFMPEG_PATH',
+  path: '来自 PATH'
+}
+
+const ffmpegTitle = computed(() => store.ffmpeg.path ?? '')
+
+function setNumber(key: 'maxConcurrent' | 'segmentConcurrency', event: Event): void {
+  const value = Number((event.target as HTMLSelectElement).value)
+  void updateSettings({ [key]: value })
+}
+
+function setEngine(event: Event): void {
+  void updateSettings({ searchEngine: (event.target as HTMLSelectElement).value as SearchEngine })
+}
+
+function toggleRemux(event: Event): void {
+  void updateSettings({ remuxToMp4: (event.target as HTMLInputElement).checked })
+}
+
+async function chooseDir(): Promise<void> {
+  try {
+    await api.invoke('settings.chooseDir')
+  } catch (err) {
+    toast('error', errorMessage(err))
+  }
+}
+
+async function openDir(): Promise<void> {
+  try {
+    await api.invoke('settings.openDir')
+  } catch (err) {
+    toast('error', errorMessage(err))
+  }
+}
+
+async function chooseFfmpeg(): Promise<void> {
+  try {
+    store.ffmpeg = await api.invoke('settings.chooseFfmpeg')
+  } catch (err) {
+    toast('error', errorMessage(err))
+  }
+}
+
+/** 清掉手动指定的路径，主进程会重新探测并推送结果。 */
+async function autoDetectFfmpeg(): Promise<void> {
+  await updateSettings({ ffmpegPath: '' })
+}
+</script>
+
+<template>
+  <section class="settings-view scroll-y">
+    <SideHeader title="设置" subtitle="转写模型、下载与浏览器" />
+
+    <div v-if="settings" class="content">
+      <section class="group">
+        <h3>转写模型</h3>
+        <p class="tip">只需下载你要用的一款。模型保存在本机，转写时无需联网。</p>
+        <div v-for="model in store.transcribe.models" :key="model.id" class="model" :data-model="model.id">
+          <div class="row">
+            <div class="field-label">
+              <strong>{{ model.label }}</strong>
+              <span class="tip">
+                <template v-if="!model.ready && (model.received || model.downloading)">{{ formatBytes(model.received) }} / </template>
+                {{ formatBytes(model.sizeBytes) }}
+                <template v-if="model.downloading"> · {{ Math.floor(100 * model.received / model.sizeBytes) }}%</template>
+                <template v-else-if="model.ready"> · 已下载</template>
+                <template v-else-if="model.received && !model.error"> · 已暂停</template>
+              </span>
+            </div>
+            <span v-if="model.ready && model.id === store.transcribe.selectedModel" class="current">
+              <i class="fa-solid fa-circle-check"></i> 使用中
+            </span>
+            <button v-else-if="model.ready" class="btn" @click="modelAction('transcribe.selectModel', model.id)">使用</button>
+            <button v-else-if="model.downloading" class="btn" @click="modelAction('settings.pauseModel', model.id)">暂停</button>
+            <button v-else class="btn" @click="modelAction('settings.downloadModel', model.id)">
+              <i class="fa-solid fa-download"></i>{{ model.error ? '重试' : model.received ? '继续' : '下载' }}
+            </button>
+          </div>
+          <progress v-if="model.downloading" :value="model.received" :max="model.sizeBytes" :aria-label="model.label"></progress>
+          <p class="tip" :class="{ failure: model.error }">{{ model.error || model.hint }}</p>
+        </div>
+        <p class="tip">来源为 Hugging Face，连接失败时尝试 hf-mirror.com。请遵守各模型的使用许可。</p>
+      </section>
+
+      <section class="group">
+        <h3>转写解码器</h3>
+        <p v-if="store.transcribe.decoder" class="current">{{ store.transcribe.decoder }}</p>
+        <template v-else>
+          <p class="tip">转写还需要 FFmpeg。可从 GitHub 下载独立解码器，或在下方指定本机程序。</p>
+          <button class="btn" :disabled="installing" @click="installDecoder">{{ installing ? '下载中…' : '下载 FFmpeg' }}</button>
+        </template>
+      </section>
+
+      <section class="group">
+        <h3>下载位置</h3>
+        <div class="row">
+          <div class="field">
+            <label>视频保存到</label>
+            <span class="path" :title="settings.downloadDir">{{ settings.downloadDir }}</span>
+          </div>
+          <button class="btn" title="打开下载文件夹" @click="openDir"><i class="fa-solid fa-folder-open"></i>打开</button>
+          <button class="btn" title="选择其他文件夹" @click="chooseDir">
+            <i class="fa-solid fa-folder"></i>更改
+          </button>
+        </div>
+        <p class="tip">未完成的任务先存放在该文件夹下的 .vdl-tmp 子目录中，完成后移到上一级。</p>
+      </section>
+
+      <section class="group">
+        <h3>任务与速度</h3>
+        <label class="row">
+          <span class="field-label">同时下载的任务数</span>
+          <select class="select" :value="settings.maxConcurrent" @change="setNumber('maxConcurrent', $event)">
+            <option v-for="n in TASK_LIMITS" :key="n" :value="n">{{ n }}</option>
+          </select>
+        </label>
+        <label class="row">
+          <span class="field-label">单个流任务的并发连接数</span>
+          <select class="select" :value="settings.segmentConcurrency" @change="setNumber('segmentConcurrency', $event)">
+            <option v-for="n in SEGMENT_LIMITS" :key="n" :value="n">{{ n }}</option>
+          </select>
+        </label>
+        <p class="tip">并发连接数越高，HLS / DASH 分片下载越快；如果网站限制了请求频率，可以调低。</p>
+      </section>
+
+      <section class="group">
+        <h3>ffmpeg</h3>
+        <div class="status" :class="ffmpeg.path ? 'ok' : 'missing'">
+          <i class="fa-solid" :class="ffmpeg.path ? 'fa-circle-check' : 'fa-circle-exclamation'"></i>
+          <div class="status-body">
+            <template v-if="ffmpeg.path">
+              <strong>已检测到 ffmpeg <span v-if="ffmpeg.version" class="version">{{ ffmpeg.version }}</span></strong>
+              <span class="path" :title="ffmpegTitle">{{ ffmpeg.path }}</span>
+              <span class="tip">{{ FFMPEG_SOURCE[ffmpeg.source ?? ''] ?? '' }}</span>
+            </template>
+            <template v-else>
+              <strong>未检测到 ffmpeg</strong>
+              <span class="tip">DASH 与分离式 HLS 的音视频将分别保存为两个文件；TS 封装的 HLS 不会被转封装。</span>
+            </template>
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn" title="手动指定 ffmpeg 可执行文件" @click="chooseFfmpeg">
+            <i class="fa-solid fa-folder-open"></i>选择 ffmpeg 程序
+          </button>
+          <button v-if="settings.ffmpegPath" class="btn" title="清除手动指定的路径，重新在 PATH 中查找" @click="autoDetectFfmpeg">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>自动检测
+          </button>
+        </div>
+        <label class="row switch-row">
+          <span class="field-label">
+            把 TS 封装的 HLS 转封装为 MP4
+            <span class="tip">需要 ffmpeg。仅重新封装，不重新编码，速度很快。</span>
+          </span>
+          <span class="switch" :class="{ on: settings.remuxToMp4 }">
+            <input type="checkbox" :checked="settings.remuxToMp4" @change="toggleRemux" />
+            <i></i>
+          </span>
+        </label>
+      </section>
+
+      <section class="group">
+        <h3>地址栏</h3>
+        <label class="row">
+          <span class="field-label">输入文字时使用的搜索引擎</span>
+          <select class="select" :value="settings.searchEngine" @change="setEngine">
+            <option v-for="engine in ENGINES" :key="engine.id" :value="engine.id">{{ engine.label }}</option>
+          </select>
+        </label>
+      </section>
+
+      <p class="about">CourseNeedMe {{ store.appVersion }} · Electron + Vue 3 + Font Awesome</p>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.model {
+  padding: 4px 0 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.model .tip { margin-top: 3px; overflow-wrap: anywhere; }
+.current { font-size: 12px; color: var(--success); }
+.failure { color: var(--warning); }
+progress { width: 100%; height: 6px; accent-color: var(--accent); }
+
+.settings-view {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.content {
+  padding: 4px 14px 20px;
+}
+
+.group {
+  padding: 14px 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.group:last-of-type {
+  border-bottom: 0;
+}
+
+h3 {
+  margin: 0 0 10px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 100%;
+  min-width: 0;
+  margin-bottom: 2px;
+}
+
+.field label {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  user-select: text;
+}
+
+.field-label {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.tip {
+  display: block;
+  margin: 6px 0 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.row label,
+label.row {
+  cursor: pointer;
+}
+
+.status {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.status.ok {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.status.missing {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.status > i {
+  margin-top: 3px;
+  font-size: 15px;
+}
+
+.status-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--text);
+}
+
+.status-body strong {
+  font-size: 13px;
+}
+
+.status-body .path {
+  color: var(--text-2);
+}
+
+.version {
+  margin-left: 6px;
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+.status .tip {
+  margin-top: 3px;
+  color: var(--text-2);
+}
+
+.switch-row {
+  margin-top: 14px;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+}
+
+.switch input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.switch i {
+  position: absolute;
+  inset: 0;
+  border-radius: 11px;
+  background: var(--border-strong);
+  transition: background-color 0.15s;
+  pointer-events: none;
+}
+
+.switch i::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.15s;
+}
+
+.switch.on i {
+  background: var(--accent);
+}
+
+.switch.on i::before {
+  transform: translateX(16px);
+}
+
+.about {
+  margin: 10px 0 0;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+</style>

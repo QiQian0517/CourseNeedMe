@@ -1,0 +1,109 @@
+import { app } from 'electron'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute } from 'node:path'
+import type { Settings } from '../shared/types'
+
+export const DEFAULT_SETTINGS: Settings = {
+  /** 留空表示使用系统的「下载」文件夹 */
+  downloadDir: '',
+  maxConcurrent: 3,
+  segmentConcurrency: 6,
+  ffmpegPath: '',
+  remuxToMp4: true,
+  searchEngine: 'bing',
+  sidebarOpen: true,
+  sidebarWidth: 400,
+  activeView: 'videos'
+}
+
+const NUMERIC_RANGE: Partial<Record<keyof Settings, [number, number]>> = {
+  maxConcurrent: [1, 6],
+  segmentConcurrency: [1, 16],
+  sidebarWidth: [300, 900]
+}
+
+const ENUM_VALUES: Partial<Record<keyof Settings, readonly string[]>> = {
+  searchEngine: ['bing', 'baidu', 'google', 'duckduckgo'],
+  activeView: ['videos', 'downloads', 'transcribe', 'settings']
+}
+
+export class SettingsStore {
+  private data: Settings
+
+  constructor(private readonly file: string) {
+    this.data = { ...DEFAULT_SETTINGS, ...this.read() }
+    this.data = this.sanitize(this.data)
+  }
+
+  private read(): Partial<Settings> {
+    try {
+      if (!existsSync(this.file)) return {}
+      const parsed: unknown = JSON.parse(readFileSync(this.file, 'utf8'))
+      return parsed && typeof parsed === 'object' ? (parsed as Partial<Settings>) : {}
+    } catch {
+      return {}
+    }
+  }
+
+  /** 渲染进程传来的 patch 不可信：只接受已知字段、类型匹配且取值合法的内容。 */
+  private sanitize(source: Settings | Record<string, unknown>): Settings {
+    const result = { ...DEFAULT_SETTINGS }
+    const values = source as Record<string, unknown>
+    for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
+      const fallback = DEFAULT_SETTINGS[key]
+      const value = values[key]
+      if (typeof value !== typeof fallback) continue
+      const range = NUMERIC_RANGE[key]
+      if (range) {
+        const n = Math.round(Number(value))
+        if (!Number.isFinite(n)) continue
+        result[key] = Math.min(range[1], Math.max(range[0], n)) as never
+        continue
+      }
+      const allowed = ENUM_VALUES[key]
+      if (allowed) {
+        if (!allowed.includes(String(value))) continue
+        result[key] = value as never
+        continue
+      }
+      if (key === 'downloadDir' && !isAbsolute(String(value))) continue
+      result[key] = value as never
+    }
+    return result
+  }
+
+  get(): Settings {
+    return { ...this.data }
+  }
+
+  /** 实际使用的下载目录（系统默认或用户设置）。 */
+  get downloadDir(): string {
+    return this.data.downloadDir || app.getPath('downloads')
+  }
+
+  update(patch: Record<string, unknown>): Settings {
+    const next = this.sanitize({ ...this.data, ...patch })
+    if (next.downloadDir !== this.data.downloadDir && next.downloadDir) {
+      try {
+        mkdirSync(next.downloadDir, { recursive: true })
+      } catch {
+        // 目录建不出来时保留旧设置，交给调用方提示。
+        next.downloadDir = this.data.downloadDir
+      }
+    }
+    this.data = next
+    this.save()
+    return this.get()
+  }
+
+  private save(): void {
+    try {
+      mkdirSync(dirname(this.file), { recursive: true })
+      const tmp = `${this.file}.tmp`
+      writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8')
+      renameSync(tmp, this.file)
+    } catch {
+      // 写不进配置文件时仍然沿用内存中的设置。
+    }
+  }
+}
