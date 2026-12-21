@@ -3,16 +3,45 @@ on:
   workflow_dispatch:
     inputs:
       source_run:
-        description: 'Optional tagged build run ID to retry release without rebuilding'
+        description: 'Optional release build run ID to retry release without rebuilding'
         type: string
         required: false
   push:
+    branches: [main]
+    paths: [package.json]
     tags: ['v*']
 permissions:
   contents: read
 jobs:
-  decoder:
+  version:
     if: inputs.source_run == ''
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            old=$(git show "$BEFORE:package.json" | jq -r .version)
+            if [[ "$old" == "$version" ]]; then exit 0; fi
+            [[ "$(printf '%s\n' "$old" "$version" | sort -V | tail -1)" == "$version" ]]
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]]
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+
+  decoder:
+    needs: version
+    if: needs.version.outputs.build == 'true'
     uses: ./.github/workflows/decoder.yml
   build:
     needs: decoder
@@ -89,7 +118,7 @@ jobs:
   release:
     if: >-
       always() && !cancelled() &&
-      ((startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success') ||
+      ((github.event_name == 'push' && needs.build.result == 'success') ||
        (github.ref == 'refs/heads/main' && inputs.source_run != '' && needs.build.result == 'skipped'))
     needs: build
     runs-on: ubuntu-24.04
@@ -99,6 +128,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Check tag and source run
         env:
@@ -108,11 +138,19 @@ jobs:
           set -euo pipefail
           [[ "$RUN" =~ ^[0-9]+$ ]]
           TAG="v$(node -p "require('./package.json').version")"
-          SHA=$(git rev-list -n1 "$TAG" 2>/dev/null || gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          SHA="$GITHUB_SHA"
+          if [[ "$RUN" != "$GITHUB_RUN_ID" ]]; then
+            SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
           jq -e --arg sha "$SHA" --arg tag "$TAG" --arg repo "$GITHUB_REPOSITORY" '
-            .head_sha == $sha and .head_branch == $tag and .event == "push" and
+            .head_sha == $sha and (.head_branch == $tag or .head_branch == "main") and .event == "push" and
             .path == ".github/workflows/build.yml" and .head_repository.full_name == $repo' run.json
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ "$(git rev-list -n1 "refs/tags/$TAG")" == "$SHA" ]]
+          elif [[ "$GITHUB_REF" == refs/heads/main && "$RUN" == "$GITHUB_RUN_ID" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA"
+          fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
@@ -121,7 +159,7 @@ jobs:
           pattern: package-*
           path: packages
           merge-multiple: true
-      - name: Verify packages and stage a draft
+      - name: Verify packages and publish all platforms together
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -139,3 +177,4 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS.txt
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "CourseNeedMe $TAG" --notes-file ../RELEASE.md "${files[@]}" SHA256SUMS.txt
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

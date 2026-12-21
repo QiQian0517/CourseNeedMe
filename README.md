@@ -2,18 +2,18 @@
 
 桌面视频下载浏览器，支持网页媒体发现、文件下载和本地语音转文字。基于 Electron 45、Vue 3 和 TypeScript。
 
-[下载 v1.0.1](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v1.0.1) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v1.0.2](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v1.0.2) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
 
 ## 安装与使用
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/CourseNeedMe-1.0.1-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/CourseNeedMe-1.0.1-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/CourseNeedMe-1.0.1-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/CourseNeedMe-1.0.1-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/CourseNeedMe-1.0.2-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/CourseNeedMe-1.0.2-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/CourseNeedMe-1.0.2-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/CourseNeedMe-1.0.2-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v1.0.1.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.2/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v1.0.2.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
@@ -218,3 +218,7 @@ VD_SMOKE_ONLY="直链,缩略图" node tests/run-smoke.mjs   # 只跑名称包含
 ## 排查问题
 
 下载失败的原因会写进主进程日志：Windows 上在 `%APPDATA%\videodownloader\logs\main.log`（超过 1 MB 时轮换成 `main.old.log`）。每个失败任务的种类、错误信息、去掉查询参数的地址和所在页面都记在里面。转写失败的原因、模型下载时换源的记录也在这份日志里。
+
+### 自动发布
+
+更新 `RELEASE.md` 和本页下载链接，用 `npm version patch --no-git-tag-version` 同步更新版本号与锁文件，再将变更合入 `main`。正式版本号升高后，GitHub Actions 会从同一提交构建四个平台的安装包，检查通过后自动创建标签并发布。普通代码提交不会发版。无需再手动推送同名标签。
