@@ -1079,7 +1079,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
   const transcribe = ctx.transcribe
   const speechDir = process.env.VD_SMOKE_ASR ?? ''
   const speechReady = !!speechDir && existsSync(join(speechDir, 'manifest.json'))
-  const noSpeech = speechReady ? null : '没有语音素材（需要 Windows 的语音合成）'
+  const noSpeech = speechReady ? null : '没有语音素材（请先生成语音测试素材）'
   const workRoot = join(env('VD_SMOKE_USERDATA'), 'transcribe-tmp')
   /** 英文讲座里的两句话；识别结果里必须原样出现。 */
   const ENGLISH = ['Schrodinger equation', 'approximation methods']
@@ -1333,6 +1333,15 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     assert(cues.every((cue) => cue.split('\n').slice(2).join('\n').trim().length <= 42), '每条字幕不该超过 42 个字')
     return `文本 ${text.length} 行，字幕 ${cues.length} 条`
   }, 30000, noSpeech)
+
+  await step('转写：下载中文视频后从下载记录转写', async () => {
+    const task = await downloadUrl(`${B}/asr/lecture-zh.mp4`, { name: '中文课程' })
+    const file = await expectFile(task, 'lecture-zh.mp4', '中文课程下载', /^中文课程\.mp4$/)
+    const info = (await ui(`window.api.invoke('transcribe.startDownload', ${task.id})`)) as TranscribeJob
+    assert(info.source === file, '转写来源应为下载完成的文件')
+    const result = await expectTranscript(info.id, CHINESE, '中文课程下载后转写')
+    return textOf(result)
+  }, 160000, noSpeech)
 
   await step('转写：已下载的文件直接转写（路径里有中文）', async () => {
     const target = registry.adopt(activeWc()!.id, `${B}/asr/lecture-faststart.mp4`)

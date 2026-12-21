@@ -1,4 +1,4 @@
-// 转写测试用的语音素材：用 Windows 自带的语音合成生成「内容已知」的音频，再用 ffmpeg 做成各种封装
+// 转写测试用的语音素材：用系统自带的语音合成生成「内容已知」的音频，再用 ffmpeg 做成各种封装
 // （索引在开头和末尾的 MP4、TS、fMP4），让转写的每一条解码路径都能在本地测到。
 // 由 setup-fixtures.mjs 调用；只在缺失时重新生成。
 import { execFile } from 'node:child_process'
@@ -24,7 +24,7 @@ export const SENTENCES = {
   ]
 }
 /** 句子之间的停顿（秒）。 */
-const PAUSE = 1.2
+const PAUSE = 2.6 // 留足 5 个完整的 0.4 秒静音块，避免边界与语音重叠。
 const MARKER = join(asrDir, 'manifest.json')
 
 function ffmpegPath() {
@@ -81,7 +81,7 @@ export async function setupSpeech() {
   if (!ffmpeg) throw new Error('没有找到 ffmpeg-static 的程序，无法生成语音素材')
 
   const manifest = await readFile(MARKER, 'utf8').then(JSON.parse).catch(() => null)
-  const signature = JSON.stringify(SENTENCES)
+  const signature = JSON.stringify({ sentences: SENTENCES, pause: PAUSE, platform: process.platform })
   const files = ['lecture.mp4', 'lecture-faststart.mp4', 'lecture-zh.mp4', 'lecture-low.ts', 'lecture-high.ts', 'audio.mp4', 'video.mp4']
   if (manifest?.signature === signature && (await Promise.all(files.map((name) => exists(join(asrDir, name))))).every(Boolean)) {
     console.log(`已存在语音素材（${files.length} 个文件）`)
@@ -94,28 +94,36 @@ export async function setupSpeech() {
 
   // 1) 每句话用系统自带的语音合成读出来。
   const spec = [...SENTENCES.zh.map((text, i) => ({ file: `zh-${i}.wav`, culture: 'zh-CN', text })), ...SENTENCES.en.map((text, i) => ({ file: `en-${i}.wav`, culture: 'en-US', text }))]
-  const specFile = join(work, 'spec.json')
-  await writeFile(specFile, JSON.stringify(spec), 'utf8')
-  let spoken
-  try {
-    ;({ stdout: spoken } = await exec('powershell.exe', [
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      join(here, 'tts-speech.ps1'),
-      '-SpecFile',
-      specFile,
-      '-OutDir',
-      asrDir,
-      '-Ffmpeg',
-      ffmpeg
-    ], { windowsHide: true }))
-  } catch (err) {
-    const missing = /"missing":\s*\[([^\]]*)\]/.exec(`${err.stdout ?? ''}`)?.[1]
-    throw new Error(`语音合成不可用（缺少${missing ? ` ${missing.trim()} ` : ''}语音），没法生成转写测试用的音频`)
+  if (process.platform === 'darwin') {
+    for (const { file, culture, text } of spec) {
+      const audio = join(work, file + '.aiff')
+      await exec('say', ['-v', culture === 'zh-CN' ? 'Tingting' : 'Samantha', '-r', '155', '-o', audio, text])
+      await ff(['-i', audio, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', join(asrDir, file)])
+    }
+  } else {
+    const specFile = join(work, 'spec.json')
+    await writeFile(specFile, JSON.stringify(spec), 'utf8')
+    let spoken
+    try {
+      ;({ stdout: spoken } = await exec('powershell.exe', [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        join(here, 'tts-speech.ps1'),
+        '-SpecFile',
+        specFile,
+        '-OutDir',
+        asrDir,
+        '-Ffmpeg',
+        ffmpeg
+      ], { windowsHide: true }))
+    } catch (err) {
+      const missing = /"missing":\s*\[([^\]]*)\]/.exec(`${err.stdout ?? ''}`)?.[1]
+      throw new Error(`语音合成不可用（缺少${missing ? ` ${missing.trim()} ` : ''}语音），没法生成转写测试用的音频`)
+    }
+    console.log(`语音合成：${spoken.trim().split('\n').length} 句`)
   }
-  console.log(`语音合成：${spoken.trim().split('\n').length} 句`)
 
   const sampleRate = 16000
   const sentence = async (name) => readWav(await readFile(join(asrDir, name)))

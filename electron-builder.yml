@@ -26,5 +26,6 @@ linux:
   target: AppImage
   category: AudioVideo
 mac:
+  identity: "-"
   target: dmg
   category: public.app-category.education

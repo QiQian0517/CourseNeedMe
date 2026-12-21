@@ -177,7 +177,9 @@ export async function startTestServer() {
   const requests = []
   // 转写测试里有一个「先下载再转写」的步骤，要用期望值校验下载结果。
   if (hasSpeech) {
-    expected['lecture-faststart.mp4'] = { sha256: sha256(asrFiles['lecture-faststart.mp4']), size: asrFiles['lecture-faststart.mp4'].length }
+    for (const name of ['lecture-faststart.mp4', 'lecture-zh.mp4']) {
+      expected[name] = { sha256: sha256(asrFiles[name]), size: asrFiles[name].length }
+    }
   }
   /** faulty 变体里每个分片已经失败过几次 */
   const faultyFailures = new Map()
