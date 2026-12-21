@@ -839,6 +839,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
 
   await step('全部下载：一次把列表里的视频加入队列', async () => {
     const known = new Set(downloads.list().map((task) => task.id))
+    browser.showView('videos')
+    await waitFor(() => has('.videos-view .view-header .btn'), 5000, '视频列表可见')
     await click('.videos-view .view-header .btn')
     await waitFor(() => has('.downloads-view'), 5000, '切换到下载页面')
     const fresh = await waitFor(
@@ -1122,7 +1124,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
   await step('转写：解码程序、识别引擎与模型都已就绪', async () => {
     const state = transcribe.state()
     assert(state.canDecode, `转写功能不可用：解码程序 ${state.decoder ?? '没有'}`)
-    assert(/ffmpeg/.test(state.decoder ?? ''), `解码程序的说明「${state.decoder}」`)
+    assert(/ffmpeg/i.test(state.decoder ?? ''), `解码程序的说明「${state.decoder}」`)
     for (const id of ['sensevoice', 'whisper-tiny']) {
       assert(state.models.find((model) => model.id === id)?.ready, `模型 ${id} 没有准备好（请先运行 npm run setup:fixtures）`)
     }

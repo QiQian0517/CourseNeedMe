@@ -1,22 +1,24 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { formatBytes } from '@shared/media'
 import type { SearchEngine, TranscribeModelId } from '@shared/types'
 import SideHeader from './SideHeader.vue'
-import { errorMessage, store, toast, updateSettings } from '../../store'
+import { decoderInstall, errorMessage, store, toast, updateSettings } from '../../store'
 
 const api = window.api
-const installing = ref(false)
+const selected = computed(() => store.transcribe.models.find(m => m.id === store.transcribe.selectedModel))
 
 async function installDecoder(): Promise<void> {
-  installing.value = true
+  decoderInstall.error = ''
+  decoderInstall.total = decoderInstall.received = 0
+  decoderInstall.progress = '正在连接 GitHub…'
   try {
     await api.invoke('settings.downloadDecoder')
     toast('success', '转写解码器已就绪')
   } catch (err) {
-    toast('error', errorMessage(err))
+    decoderInstall.error = errorMessage(err)
   } finally {
-    installing.value = false
+    decoderInstall.progress = ''
   }
 }
 
@@ -98,6 +100,26 @@ async function autoDetectFfmpeg(): Promise<void> {
 
     <div v-if="settings" class="content">
       <section class="group">
+        <div class="setup" :class="{ ready: selected?.ready && store.transcribe.canDecode }" aria-live="polite">
+          <strong>{{ selected?.ready && store.transcribe.canDecode ? '可以开始转写' : '转写前请先完成以下准备' }}</strong>
+          <p>{{ store.transcribe.decoder ? '✓ ' + store.transcribe.decoder : '① 缺少 FFmpeg，无法读取音视频' }}</p>
+          <template v-if="!store.transcribe.decoder">
+            <p v-if="decoderInstall.error" role="alert">{{ decoderInstall.error }}</p>
+            <div class="row">
+              <button class="btn btn-primary install-decoder" :disabled="!!decoderInstall.progress" @click="installDecoder">
+                {{ decoderInstall.progress || (decoderInstall.error ? '重试下载 FFmpeg' : '下载 FFmpeg') }}
+              </button>
+              <button class="btn" :disabled="!!decoderInstall.progress" @click="chooseFfmpeg">选择本机程序</button>
+            </div>
+            <div v-if="decoderInstall.progress" class="meter">
+              <progress :value="decoderInstall.total ? decoderInstall.received : undefined" :max="decoderInstall.total || 1" aria-label="FFmpeg"></progress>
+              <span v-if="decoderInstall.total">{{ formatBytes(decoderInstall.received) }} / {{ formatBytes(decoderInstall.total) }} · {{ Math.floor(100 * decoderInstall.received / decoderInstall.total) }}%</span>
+            </div>
+            <p>未找到内置解码器，可从 GitHub 下载备用版本。</p>
+          </template>
+          <p v-else-if="!store.transcribe.canDecode" role="alert">识别引擎加载失败，请重新安装应用。</p>
+          <p>{{ selected?.ready ? '✓ ' + selected.label + ' 已就绪' : '② 在下方下载或选用一款模型' }}</p>
+        </div>
         <h3>转写模型</h3>
         <p class="tip">只需下载你要用的一款。模型保存在本机，转写时无需联网。</p>
         <div v-for="model in store.transcribe.models" :key="model.id" class="model" :data-model="model.id">
@@ -121,19 +143,13 @@ async function autoDetectFfmpeg(): Promise<void> {
               <i class="fa-solid fa-download"></i>{{ model.error ? '重试' : model.received ? '继续' : '下载' }}
             </button>
           </div>
-          <progress v-if="model.downloading" :value="model.received" :max="model.sizeBytes" :aria-label="model.label"></progress>
-          <p class="tip" :class="{ failure: model.error }">{{ model.error || model.hint }}</p>
+          <div v-if="!model.ready && (model.downloading || model.received)" class="meter">
+            <progress :value="model.received" :max="model.sizeBytes" :aria-label="model.label"></progress>
+            <span v-if="model.downloading">{{ model.phase }}</span>
+          </div>
+          <p class="tip" :class="{ failure: model.error }" :role="model.error ? 'alert' : undefined">{{ model.error || model.hint }}</p>
         </div>
         <p class="tip">来源为 Hugging Face，连接失败时尝试 hf-mirror.com。请遵守各模型的使用许可。</p>
-      </section>
-
-      <section class="group">
-        <h3>转写解码器</h3>
-        <p v-if="store.transcribe.decoder" class="current">{{ store.transcribe.decoder }}</p>
-        <template v-else>
-          <p class="tip">转写还需要 FFmpeg。可从 GitHub 下载独立解码器，或在下方指定本机程序。</p>
-          <button class="btn" :disabled="installing" @click="installDecoder">{{ installing ? '下载中…' : '下载 FFmpeg' }}</button>
-        </template>
       </section>
 
       <section class="group">
@@ -169,7 +185,7 @@ async function autoDetectFfmpeg(): Promise<void> {
       </section>
 
       <section class="group">
-        <h3>ffmpeg</h3>
+        <h3>视频合并与转封装（可选）</h3>
         <div class="status" :class="ffmpeg.path ? 'ok' : 'missing'">
           <i class="fa-solid" :class="ffmpeg.path ? 'fa-circle-check' : 'fa-circle-exclamation'"></i>
           <div class="status-body">
@@ -179,7 +195,7 @@ async function autoDetectFfmpeg(): Promise<void> {
               <span class="tip">{{ FFMPEG_SOURCE[ffmpeg.source ?? ''] ?? '' }}</span>
             </template>
             <template v-else>
-              <strong>未检测到 ffmpeg</strong>
+              <strong>未设置合并程序，不影响转写</strong>
               <span class="tip">DASH 与分离式 HLS 的音视频将分别保存为两个文件；TS 封装的 HLS 不会被转封装。</span>
             </template>
           </div>
@@ -220,6 +236,22 @@ async function autoDetectFfmpeg(): Promise<void> {
 </template>
 
 <style scoped>
+.setup {
+  background: var(--warning-soft);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius);
+  padding: 12px;
+  margin-bottom: 16px;
+  line-height: 1.55;
+  font-size: 13px;
+}
+.setup.ready { background: var(--success-soft); border-color: var(--success); }
+.setup strong { font-size: 15px; }
+.setup p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.setup [role="alert"], .model .failure { color: var(--text); font-weight: 700; }
+.install-decoder { white-space: normal; height: auto; min-height: 34px; }
+.install-decoder:disabled { opacity: 1; }
+
 .model {
   padding: 4px 0 10px;
   border-bottom: 1px solid var(--border);
@@ -229,7 +261,10 @@ async function autoDetectFfmpeg(): Promise<void> {
 .model .tip { margin-top: 3px; overflow-wrap: anywhere; }
 .current { font-size: 12px; color: var(--success); }
 .failure { color: var(--warning); }
-progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.meter { margin-top: 8px; font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+progress { appearance: none; display: block; width: 100%; height: 10px; margin-bottom: 5px; }
+progress::-webkit-progress-bar { background: var(--border-strong); border-radius: 6px; }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 6px; }
 
 .settings-view {
   min-height: 0;

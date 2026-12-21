@@ -1,6 +1,6 @@
 {
   "name": "courseneedme",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "桌面视频下载浏览器与本地语音转写工具",
   "main": "./out/main/index.js",
   "private": true,
@@ -17,7 +17,8 @@
     "test:server": "node tests/selfcheck-server.mjs",
     "test:smoke": "node tests/run-smoke.mjs",
     "test:smoke:dev": "node tests/run-smoke.mjs --dev",
-    "test": "npm run typecheck && npm run test:segmenter && npm run setup:fixtures && npm run test:server && npm run build && npm run test:smoke",
+    "test:update": "node --experimental-strip-types tests/update.test.mjs",
+    "test": "npm run typecheck && npm run test:update && npm run test:segmenter && npm run setup:fixtures && npm run test:server && npm run build && npm run test:smoke",
     "dist": "npm run build && electron-builder --publish never",
     "pack": "npm run build && electron-builder --dir --publish never"
   },

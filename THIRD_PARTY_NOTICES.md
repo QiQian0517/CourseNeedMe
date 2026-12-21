@@ -8,7 +8,10 @@ CourseNeedMe source code is MIT licensed. The following components retain their 
 - sherpa-onnx (Apache-2.0), https://github.com/k2-fsa/sherpa-onnx
 - ONNX Runtime (MIT), https://github.com/microsoft/onnxruntime
 
-The desktop packages exclude speech model weights and standalone FFmpeg.
+The desktop packages exclude speech model weights. They ship a standalone audio-only
+FFmpeg 8.1.4 executable under LGPL-2.1-or-later. See decoder/COPYING.LGPLv2.1,
+scripts/build-decoder.sh and ffmpeg-8.1.4-source.tar.gz on the corresponding release.
+Upstream: https://ffmpeg.org/ (commit b591b1fc0f69af869a2462963b96ef8aeeb456b6).
 Optional downloads are provided by their respective publishers.
 See https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1 for FFmpeg binaries, build notes and licenses.
 Model repositories are listed in src/main/transcribe/models.ts.

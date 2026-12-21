@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import ActivityBar from './components/ActivityBar.vue'
 import StatusBar from './components/StatusBar.vue'
 import TabStrip from './components/TabStrip.vue'
@@ -15,6 +15,16 @@ import { initStore, persistUi, setSidebarWidth, store } from './store'
 const slotEl = ref<HTMLElement | null>(null)
 useViewSlot(slotEl)
 void initStore()
+
+const update = ref<string | null>(null)
+onMounted(() => {
+  void window.api.invoke('app.checkUpdate').then(tag => { update.value = tag }).catch(() => {})
+})
+
+function openRelease(): void {
+  if (!update.value) return
+  void window.api.invoke('shell.openExternal', 'https://github.com/QiQian0517/CourseNeedMe/releases/tag/' + update.value).catch(() => {})
+}
 
 const dragging = ref(false)
 
@@ -42,6 +52,13 @@ function endDrag(): void {
   <div class="app" :class="{ dragging }">
     <TabStrip />
     <Toolbar />
+    <div class="update-slot">
+      <div v-if="update" class="update" role="status">
+        CourseNeedMe {{ update }} 已发布
+        <button class="text-btn" @click="openRelease">查看更新并下载</button>
+        <button class="icon-btn" title="关闭更新提示" @click="update = null"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+    </div>
     <div class="body">
       <section class="browser">
         <div ref="slotEl" class="view-slot"></div>
@@ -73,8 +90,18 @@ function endDrag(): void {
 <style scoped>
 .app {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   height: 100%;
+}
+
+.update {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: var(--accent-soft);
+  color: var(--text);
+  padding: 3px 10px;
 }
 
 .app.dragging {

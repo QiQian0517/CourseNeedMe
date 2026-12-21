@@ -193,7 +193,7 @@ export class ModelStore {
    * 下载模型缺少的文件。进度回调给出「已下载字节数 / 总字节数」，包括以前下载好的部分。
    * 中途取消时保留已下载的部分，下次从这里接着下。
    */
-  async download(id: string, onProgress: (received: number, total: number) => void, signal: AbortSignal): Promise<void> {
+  async download(id: string, onProgress: (received: number, total: number) => void, signal: AbortSignal, phase: (value: string) => void = () => {}): Promise<void> {
     const spec = this.spec(id)
     if (!spec) throw new Error(`未知的识别模型：${id}`)
     const dir = this.dir(id)
@@ -211,10 +211,11 @@ export class ModelStore {
       signal.throwIfAborted()
       const target = join(dir, file.name)
       if (fileSize(target) === file.size) continue
-      if (fileSize(`${target}.part`) !== file.size && !(await this.fetchFile(spec.repo, file, target, progress, signal))) {
+      if (fileSize(`${target}.part`) !== file.size && !(await this.fetchFile(spec.repo, file, target, progress, signal, phase))) {
         if (signal.aborted) throw new Error('模型下载已取消')
         throw new Error(`模型下载失败，请检查网络后重试（${file.name}）`)
       }
+      phase('正在校验 ' + file.name)
       if (this.catalog === MODELS) await verifyModelFile(`${target}.part`, file.name, signal)
       signal.throwIfAborted()
       await fs.rename(`${target}.part`, target)
@@ -228,7 +229,8 @@ export class ModelStore {
     file: ModelSpec['files'][number],
     target: string,
     report: () => void,
-    signal: AbortSignal
+    signal: AbortSignal,
+    phase: (value: string) => void
   ): Promise<boolean> {
     const part = `${target}.part`
     // 这次运行里明确不可用的源（返回 404 的），后面不再试。
@@ -246,7 +248,13 @@ export class ModelStore {
       if (index < 0) break
       const url = `${this.sources[index]}/csukuangfj/${repo}/resolve/main/${file.name}`
       try {
-        await this.pull(url, part, file.size, report, signal)
+        phase(attempt ? `切换下载源 · 第 ${attempt + 1} 次尝试` : '正在连接…')
+        let started = false
+        await this.pull(url, part, file.size, () => {
+          if (!started) phase('下载中')
+          started = true
+          report()
+        }, signal)
         this.preferredSource = index
         return true
       } catch (err) {

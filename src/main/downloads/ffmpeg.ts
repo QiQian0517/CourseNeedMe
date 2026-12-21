@@ -50,6 +50,8 @@ let bundled: string | null | undefined
 
 /** 用户单独下载的转写解码器。开发环境也支持 ffmpeg-static。 */
 export function locateBundledFfmpeg(): string | null {
+  const included = join(process.resourcesPath, 'decoder', executableName())
+  if (app.isPackaged && isFile(included)) return included
   const installed = decoderFile()
   if (isFile(installed)) return installed
   if (app.isPackaged) return null
@@ -69,6 +71,8 @@ export function locateBundledFfmpeg(): string | null {
  * 下载器不走这里，它的行为保持原样（有没有 ffmpeg 由用户的设置和环境决定）。
  */
 export function locateDecoder(configured: string): { path: string; source: 'setting' | 'env' | 'path' | 'bundled' } | null {
+  const included = join(process.resourcesPath, 'decoder', executableName())
+  if (!configured.trim() && app.isPackaged && isFile(included)) return { path: included, source: 'bundled' }
   const own = locateFfmpeg(configured)
   if (own) return own
   const path = locateBundledFfmpeg()
@@ -95,6 +99,7 @@ const VERSION_SOURCES: Record<string, string> = { setting: '来自设置', env: 
 /** 把 decoderInfo 的结果写成一句话，例如「ffmpeg 6.1.1（应用自带）」。 */
 export function describeDecoder(info: Awaited<ReturnType<typeof decoderInfo>>): string | null {
   if (!info) return null
+  if (info.path === join(process.resourcesPath, 'decoder', executableName())) return `FFmpeg ${info.version ?? ''}（应用内置）`
   return `ffmpeg${info.version ? ` ${info.version}` : ''}（${VERSION_SOURCES[info.source] ?? info.source}）`
 }
 

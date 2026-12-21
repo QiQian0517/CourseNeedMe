@@ -2,7 +2,7 @@
 // 用法：npm run test:smoke（需先 npm run build 与 npm run setup:fixtures）
 //      npm run test:smoke:dev —— 不用构建，直接测 `electron-vite dev`（即 npm run dev 走的那条路）
 import { spawn } from 'node:child_process'
-import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -20,13 +20,6 @@ const downloads = join(artifacts, 'downloads')
 const userdata = join(artifacts, 'userdata')
 await mkdir(downloads, { recursive: true })
 await mkdir(userdata, { recursive: true })
-
-// 安装包不含 FFmpeg，将测试用解码器放入独立目录，保持下载器的无 FFmpeg 测试环境。
-if (packaged) {
-  const bin = join(userdata, 'bin')
-  await mkdir(bin, { recursive: true })
-  await copyFile(require('ffmpeg-static'), join(bin, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'))
-}
 
 const server = await startTestServer()
 console.log(`测试站点：页面源 ${server.a}，媒体源 ${server.b}`)

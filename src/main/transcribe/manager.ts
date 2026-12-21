@@ -86,6 +86,7 @@ export class TranscribeManager {
   private selectedModel: TranscribeModelId = defaultModel()
   private language: TranscribeLanguage = 'zh'
   private readonly downloads = new Map<TranscribeModelId, AbortController>()
+  private readonly phases = new Map<TranscribeModelId, string>()
   private readonly modelErrors = new Map<TranscribeModelId, string>()
   private current: { id: string; controller: AbortController } | null = null
   private recognizer: Recognizer | null = null
@@ -123,6 +124,7 @@ export class TranscribeManager {
           sizeBytes: status.total,
           received: status.received,
           downloading: this.downloads.has(model.id),
+          phase: this.phases.get(model.id) ?? '',
           error: this.modelErrors.get(model.id) ?? null,
           ready: status.ready
         }
@@ -266,7 +268,10 @@ export class TranscribeManager {
     this.modelErrors.delete(id)
     this.scheduleEmit()
     try {
-      await this.deps.store.download(id, () => this.scheduleEmit(), controller.signal)
+      await this.deps.store.download(id, () => this.scheduleEmit(), controller.signal, (phase) => {
+        this.phases.set(id, phase)
+        this.scheduleEmit()
+      })
       // 首次安装即可使用，已有可用选择时保留用户的偏好。
       if (!this.deps.store.status(this.selectedModel).ready) this.selectModel(id)
     } catch (err) {
@@ -275,6 +280,7 @@ export class TranscribeManager {
         log.error('transcribe', `下载模型 ${id} 失败：${describeError(err)}`)
       }
     } finally {
+      this.phases.delete(id)
       this.downloads.delete(id)
       this.scheduleEmit()
     }

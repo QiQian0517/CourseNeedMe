@@ -154,6 +154,7 @@ export interface TranscribeModelInfo {
   sizeBytes: number
   received: number
   downloading: boolean
+  phase: string
   error: string | null
   /** 模型文件是否已完整下载 */
   ready: boolean
@@ -265,6 +266,7 @@ export const IPC = {
 
 /** 渲染进程 → 主进程，需要返回值（ipcRenderer.invoke）。 */
 export interface InvokeApi {
+  'app.checkUpdate': { args: []; result: string | null }
   'app.snapshot': { args: []; result: AppSnapshot }
   'videos.list': { args: []; result: VideoListState }
   /** name 传空字符串表示恢复默认文件名 */
@@ -321,6 +323,7 @@ export interface EventApi {
   settings: Settings
   ffmpeg: FfmpegInfo
   'focus-address': undefined
+  decoderProgress: { status: string; received: number; total: number }
   'target-url': string
   toast: ToastPayload
   'show-view': SidebarView

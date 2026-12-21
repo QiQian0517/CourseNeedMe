@@ -2,31 +2,33 @@
 
 桌面视频下载浏览器，支持网页媒体发现、文件下载和本地语音转文字。基于 Electron 45、Vue 3 和 TypeScript。
 
-[下载 v1.0.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v1.0.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v1.0.1](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v1.0.1) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
 
 ## 安装与使用
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/CourseNeedMe-1.0.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/CourseNeedMe-1.0.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/CourseNeedMe-1.0.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/CourseNeedMe-1.0.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/CourseNeedMe-1.0.1-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/CourseNeedMe-1.0.1-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/CourseNeedMe-1.0.1-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/CourseNeedMe-1.0.1-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v1.0.0.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v1.0.1/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v1.0.1.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
 1. 在地址栏打开页面，播放视频。右侧视频卡片提供等大的 **下载视频** 和 **转为文字** 按钮。
 2. 仅下载视频无需语音模型。首次转写请打开 **设置 → 转写模型**，只点需要的一款。中文课程推荐 SenseVoice。首次成功下载会选中该模型，后续可点击「使用」切换。
-3. 如未检测到 FFmpeg，在 **设置 → 转写解码器** 单独下载，或在下方指定已有程序。转写专用解码器不会改变视频合并设置。
+3. 四个安装包均内置 FFmpeg 转写解码器。设置顶部会显示准备状态，缺少内置文件时才提供备用下载。模型支持暂停和继续，进度条下会显示换源和校验状态。
 4. 返回视频卡片点 **转为文字**，或在「转写」中选择本地文件。可以复制结果，导出 TXT 或 SRT。
 
 ![视频卡片上的下载与转写按钮](docs/course.png)
 
+启动后在后台向 GitHub 检查最新正式版。仅发现新版本时显示提示，点击后打开发布页，超时或离线时静默结束。
+
 ## 从源码运行
 
-建议使用 Node.js 22.18+ 和 npm。打包命令 `npm run dist` 生成当前系统的安装文件，输出位于 `release/`。
+建议使用 Node.js 22.18+ 和 npm。正式包由 GitHub Actions 先运行 `scripts/build-decoder.sh`（Linux、macOS 或通过 MinGW 交叉编译 Windows）生成 `decoder/`，再执行 `npm run dist`。本地也可按相同步骤 生成当前系统的安装文件，输出位于 `release/`。
 
 ```bash
 npm ci             # 需要联网：第一次会下载 Electron 和 ffmpeg 的二进制文件、语音识别引擎
@@ -146,7 +148,7 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）：本机语音识别引擎。
 - 识别模型来自 sherpa-onnx 发布的转换版本：SenseVoice（FunAudioLLM）、Whisper（OpenAI，MIT），使用时请同时遵守各自模型的许可。
-- [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1) 用于开发测试。安装包不含独立 FFmpeg，可在设置中从上游下载并验证 SHA-256。
+- [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1) 用于开发测试。发布包包含独立的 FFmpeg 8.1.4 音频解码程序（LGPL），源码随 Release 提供。单独下载的备用版本由上游提供，使用 SHA-256 校验。
 - 项目源代码采用 [MIT](LICENSE) 许可。第三方库、模型和独立工具保留各自许可，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 项目结构

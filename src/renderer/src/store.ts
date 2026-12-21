@@ -136,6 +136,8 @@ export function setView(view: SidebarView, options: { forceOpen?: boolean } = {}
   persistUi()
 }
 
+export const decoderInstall = reactive({ progress: '', error: '', received: 0, total: 0 })
+
 export function checkTranscription(): boolean {
   const state = store.transcribe
   const selected = state.models.find((m) => m.id === state.selectedModel)
@@ -211,6 +213,9 @@ export async function initStore(): Promise<void> {
     })
     api.on('settings', (payload) => {
       store.settings = payload
+    })
+    api.on('decoderProgress', ({ status, received, total }) => {
+      Object.assign(decoderInstall, { progress: status, received, total })
     })
     api.on('ffmpeg', (payload) => {
       store.ffmpeg = payload

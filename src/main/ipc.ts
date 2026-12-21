@@ -1,5 +1,6 @@
 import { installDecoder } from './downloads/decoder'
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { checkUpdate } from './update'
+import { app, net, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { IPC } from '../shared/types'
 import type { FfmpegInfo, InvokeApi, SendApi, Settings } from '../shared/types'
@@ -58,6 +59,7 @@ export function registerIpc(deps: IpcDeps): void {
   }
 
   const invokeHandlers: InvokeHandlers = {
+    'app.checkUpdate': () => checkUpdate(app.getVersion(), net.fetch.bind(net)),
     'app.snapshot': () => ({
       tabs: browser.tabsState(),
       videos: browser.videosState(activeWcId()),
@@ -181,7 +183,7 @@ export function registerIpc(deps: IpcDeps): void {
     'settings.downloadModel': (_event, id) => deps.transcribe.downloadModel(id),
     'settings.pauseModel': (_event, id) => deps.transcribe.pauseModel(id),
     'settings.downloadDecoder': async () => {
-      await installDecoder()
+      await installDecoder((status) => browser.send('decoderProgress', status))
       await deps.refreshFfmpeg(settings.get().ffmpegPath)
     },
     'transcribe.selectModel': (_event, id) => deps.transcribe.selectModel(id),
