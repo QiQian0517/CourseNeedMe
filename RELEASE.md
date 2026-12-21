@@ -5,7 +5,7 @@
 ### 选择安装包
 
 - Windows x64 请下载 `win-x64.exe`。
-- Linux x64 请下载 `linux-x64.AppImage` 并赋予执行权限。
+- Linux x64 请下载 `linux-x86_64.AppImage` 并赋予执行权限。
 - macOS 的 Apple 芯片请下载 `mac-arm64.dmg`，Intel 芯片请下载 `mac-x64.dmg`。
 
 ### 第一次转写
