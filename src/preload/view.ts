@@ -1,5 +1,6 @@
 /** 页面视图的 preload：运行在隔离世界（contextIsolation + sandbox），负责发现页面里的视频。 */
 
+import { domWatch } from '../main/automation/workflows/dom'
 import { pageCommand } from '../main/automation/page'
 import { installLoginFill } from './login'
 import { ipcRenderer } from 'electron'
@@ -14,14 +15,16 @@ const MAX_THUMB_CHARS = 240_000
 
 type ThumbState = { url: string; data: string | null; settled: boolean }
 
+ipcRenderer.on('course:learning-dispose',(_,key)=>domWatch(key,'dispose',{}))
 const isTopFrame = window.self === window.top
 if (isTopFrame) installLoginFill()
 // 子页面只接受主进程的固定的页面和视频指令，不向网站暴露 IPC。
 else ipcRenderer.on('course:player', async (_, request) => {
   const { id, origin, op, args } = request
-  if (!['page_snapshot','browser_click','video_list','video_rect','video_frame','video_seek','video_play','video_pause','video_speed','video_subtitles','frame_rect','safe_view'].includes(op)) return
+  if (!['page_snapshot','browser_click','video_list','video_rect','video_frame','video_seek','video_play','video_pause','video_speed','video_subtitles','frame_rect','safe_view','spatial_surface','workflow_dom'].includes(op)) return
   try {
-    const value = await pageCommand(origin,op,args)
+    if(op==='workflow_dom'&&!(await pageCommand(origin,'safe_view',{})))throw Error('受保护页面')
+    const value = op==='workflow_dom'?domWatch(args.key,args.op,args.args):await pageCommand(origin,op,args)
     ipcRenderer.send('course:player:'+id, {value})
   } catch (err) {
     ipcRenderer.send('course:player:'+id,{error:err instanceof Error ? err.message : '播放器已变化'})
@@ -210,7 +213,7 @@ function schedule(): void {
 }
 
 function publish(force = false): void {
-  if (!started) return
+  if (!started || !videoEnabled) return
   let items: PageFoundItem[]
   try {
     items = scan()
@@ -239,8 +242,10 @@ function publish(force = false): void {
   }
 }
 
+let videoEnabled = false
+let disconnect: (() => void) | undefined
 function start(): void {
-  if (started) return
+  if (started || !videoEnabled) return
   const root = document.documentElement
   // 纯 XML、图片等文档没有可观察的元素结构。
   if (!root || !(root instanceof HTMLElement)) return
@@ -249,12 +254,27 @@ function start(): void {
 
   const observer = new MutationObserver(schedule)
   observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'poster', 'href'] })
+  let resources: PerformanceObserver | undefined
   try {
-    new PerformanceObserver(schedule).observe({ type: 'resource', buffered: true })
+    resources = new PerformanceObserver(schedule)
+    resources.observe({ type: 'resource', buffered: true })
   } catch {
     // 旧内核没有 PerformanceObserver 时，仍会由 DOM 变化触发扫描。
   }
-  for (const type of ['play', 'playing', 'loadeddata', 'canplay', 'loadedmetadata', 'durationchange']) {
+  const events = ['play', 'playing', 'loadeddata', 'canplay', 'loadedmetadata', 'durationchange']
+  disconnect = () => {
+    observer.disconnect()
+    resources?.disconnect()
+    for (const type of events) document.removeEventListener(type, schedule, true)
+    window.removeEventListener('popstate', schedule)
+    window.removeEventListener('hashchange', schedule)
+    if (timer !== null) window.clearTimeout(timer)
+    timer = null
+    lastSignature = ''
+    sentThumbs.clear()
+    started = false
+  }
+  for (const type of events) {
     document.addEventListener(type, schedule, true)
   }
   window.addEventListener('popstate', schedule)
@@ -264,6 +284,7 @@ function start(): void {
 /* ------------------------------- 主进程的请求 ------------------------------- */
 
 ipcRenderer.on(PAGE_CHANNEL.capture, (_event, payload: { url?: unknown }) => {
+  if (!videoEnabled) return
   const url = typeof payload?.url === 'string' ? payload.url : ''
   let reply: PageCaptureReply | null = null
   if (url) {
@@ -279,6 +300,21 @@ ipcRenderer.on(PAGE_CHANNEL.capture, (_event, payload: { url?: unknown }) => {
 })
 
 ipcRenderer.on(PAGE_CHANNEL.scan, () => publish(true))
+let updated = false
+function setVideoEnabled(active: boolean): void {
+  videoEnabled = active
+  if (!active) {
+    disconnect?.()
+    disconnect = undefined
+  } else if (document.readyState !== 'loading') start()
+}
+ipcRenderer.on('course:video-enabled', (_, active) => {
+  updated = true
+  setVideoEnabled(active)
+})
+void ipcRenderer.invoke('course:video-active').then(active => {
+  if (!updated) setVideoEnabled(active)
+}).catch(() => {})
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', start, { once: true })

@@ -90,6 +90,11 @@ jobs:
           node -e "require('fs').writeFileSync('input.pcm', Buffer.alloc(32000))"
           "$bin" -hide_banner -loglevel error -f s16le -ar 16000 -ac 1 -i pipe:0 -map 0:a:0 -vn -ac 1 -ar 16000 -sample_fmt s16 -f s16le decoded.pcm < input.pcm
           test "$(wc -c < decoded.pcm)" -eq 32000
+          node -e "require('fs').writeFileSync('frame.yuv', Buffer.alloc(160*90*3/2*10,128))"
+          "$bin" -hide_banner -loglevel error -f rawvideo -pix_fmt yuv420p -s 160x90 -r 10 -i frame.yuv -f s16le -ar 16000 -ac 1 -i input.pcm -vf "fps=5,scale=128:72,pad=128:96:0:12,format=yuv420p" -c:v mpeg4 -c:a aac -movflags +faststart clip.mp4
+          "$bin" -hide_banner -loglevel error -i clip.mp4 -map 0:a:0 -c:a aac clip.m4a
+          "$bin" -hide_banner -loglevel error -i clip.mp4 -map 0:a:0 -c:a pcm_s16le clip.wav
+          test -s clip.mp4 && test -s clip.m4a && test -s clip.wav
       - run: node -e "if (!require('sherpa-onnx-node').OfflineRecognizer.createAsync) process.exit(1)"
       - run: npm run dist -- --${{ matrix.target }} --${{ matrix.arch }}
         env:

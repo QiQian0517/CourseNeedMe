@@ -1,0 +1,134 @@
+<!doctype html><meta charset="utf-8" /><style>
+  canvas {
+    width: 400px;
+    height: 300px;
+  }
+  body {
+    margin: 20px;
+  }
+  #overlay {
+    position: absolute;
+    left: 40px;
+    top: 40px;
+    width: 50px;
+    height: 50px;
+    background: gray;
+  }
+</style>
+<iframe src="/frame" style="position:fixed;left:440px;top:5px;width:115px;height:94px;z-index:10"></iframe>
+<iframe src="/outer" style="position:fixed;left:430px;top:125px;width:154px;height:144px;z-index:10"></iframe>
+<canvas id="stage"></canvas><canvas id="other" width="800" height="600"></canvas>
+<div id="overlay"></div>
+<output id="status"></output>
+<svg width="150" height="100"><circle id="sample" cx="40" cy="50" r="20" /></svg>
+<div id="host"></div>
+<script type="module">
+  import * as THREE from '/three.module.js'
+  const host = document.querySelector('#host')
+  host.attachShadow({ mode: 'open' }).innerHTML = '<canvas aria-label="shadow" width="100" height="100"></canvas>'
+  const scene = new THREE.Scene(),
+    camera = new THREE.PerspectiveCamera(50, 4 / 3, 0.1, 500)
+  const canvas = document.querySelector('#stage'),
+    renderer = new THREE.WebGLRenderer({ canvas })
+  renderer.setSize(800, 600, false)
+  camera.position.z = 10
+  const controls = { target: new THREE.Vector3(), update() {} }
+  const group = new THREE.Group()
+  group.position.x = 1
+  scene.add(group)
+  const selection = new Set()
+  for (const [name, x, z, color] of [
+    ['target', 0, 0, 0x1188ee],
+    ['blocker', 0, 3, 0x8844ff],
+    ['behind', 2, 15, 0x66bb77],
+    ['side', 3, 0, 0xf39812],
+  ]) {
+    const obj = new THREE.Mesh(new THREE.SphereGeometry(0.7, 32, 24), new THREE.MeshBasicMaterial({ color }))
+    obj.position.set(x - 1, 0, z)
+    obj.name = name
+    group.add(obj)
+  }
+  renderer.render(scene, camera)
+  window.courseNeedMeScene = {
+    scene,
+    camera,
+    renderer,
+    controls,
+    THREE,
+    select(nodes, mode) {
+      if (mode === 'clear' || mode === 'replace') selection.clear()
+      for (const obj of nodes)
+        if (mode === 'remove') selection.delete(obj)
+        else selection.add(obj)
+      for (const obj of group.children) obj.material.wireframe = selection.has(obj)
+      renderer.render(scene, camera)
+    },
+    getSelection() {
+      return Array.from(selection)
+    },
+  }
+  const other = document.querySelector('#other')
+  other.getContext('2d').drawImage(canvas, 0, 0)
+  const output = document.querySelector('#status')
+  for (const c of [canvas, other]) {
+    for (const type of ['click', 'wheel', 'pointermove', 'pointerdown', 'pointerup']) {
+      c.addEventListener(type, (e) => {
+        output.textContent = [type, e.offsetX, e.offsetY].join(' ')
+      })
+    }
+    c.addEventListener('pointermove', (e) => {
+      if (e.buttons === 1) group.rotation.y += e.movementX * 0.01
+      if (e.buttons === 2) group.position.y += e.movementY * 0.01
+      renderer.render(scene, camera)
+    })
+    c.addEventListener(
+      'wheel',
+      (e) => {
+        camera.position.z += Math.sign(e.deltaY)
+        renderer.render(scene, camera)
+        e.preventDefault()
+      },
+      { passive: false },
+    )
+  }
+</script>
+<canvas id="bab" width="400" height="300"></canvas>
+<script src="/babylon.js"></script>
+<script>
+  const B = BABYLON
+  const engine = new B.Engine(document.querySelector('#bab'))
+  const bscene = new B.Scene(engine)
+  const bcam = new B.ArcRotateCamera('eye', -Math.PI / 2, Math.PI / 2, 10, B.Vector3.Zero(), bscene)
+  const cube = B.MeshBuilder.CreateBox('cube', { size: 2 }, bscene)
+  cube.material = new B.StandardMaterial('cube', bscene)
+  new B.HemisphericLight('sky', new B.Vector3(0, 1, 0), bscene)
+  bscene.render()
+</script>
+<canvas id="custom" width="120" height="90"></canvas>
+<script>
+  const custom = document.querySelector('#custom')
+  const nodes = [
+    { label: 'sample-1', kind: 'point', properties: { group: 'polyline' }, position: [0, 0, 0] },
+    { label: 'sample-2', kind: 'point', properties: { group: 'polyline' }, position: [3, 4, 0] },
+  ]
+  let picked = []
+  window.courseNeedMeScenes = new WeakMap([
+    [
+      custom,
+      {
+        canvas: custom,
+        apiVersion: 1,
+        unit: 'mm',
+        objects: () => nodes,
+        select: (list) => {
+          picked = list
+        },
+        getSelection: () => picked,
+        measure: ([a, b]) => ({
+          id: 'segment',
+          value: Math.hypot(...a.position.map((n, i) => n - b.position[i])),
+        }),
+      },
+    ],
+  ])
+</script>

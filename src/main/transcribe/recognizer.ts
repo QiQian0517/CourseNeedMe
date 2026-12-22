@@ -27,6 +27,7 @@ interface SherpaAddon {
 }
 
 export interface Recognizer {
+  dispose?(): void
   readonly model: TranscribeModelId
   readonly language: TranscribeLanguage
   /** 识别一小段音频（16 kHz 单声道），返回识别出的文字。 */

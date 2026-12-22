@@ -45,7 +45,7 @@ const canTranscribe = computed(() => !props.item.drm && !transcribing.value)
 const transcribeTitle = computed((): string => {
   if (props.item.drm) return '受 DRM 保护，没法转写'
   if (transcribing.value) return '这个视频正在转写'
-  if (!store.transcribe.canDecode) return '打开设置，准备本地转写'
+  if (!store.transcribe.canDecode) return '打开视频理解设置，准备本地转写'
   return '把这个视频里的话转成文字（在本机识别，不保存视频）'
 })
 

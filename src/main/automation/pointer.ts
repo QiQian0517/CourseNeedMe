@@ -321,7 +321,7 @@ export class AiPointer {
 
   private videoGeneration = 0
 
-  async watchVideo(bounds: Rectangle, scale: number, rect?: Rectangle) {
+  async watchVideo(bounds: Rectangle, scale: number, rect?: Rectangle, label = '正在看视频') {
     const win = this.layer
     const token = ++this.videoGeneration
     const finish = () => {
@@ -342,6 +342,8 @@ export class AiPointer {
       Object.assign(el.style, ${JSON.stringify(style)})
       el.classList.toggle('framed', ${framed})
       const badge = el.querySelector('span')
+      badge.lastChild.textContent = ${JSON.stringify(label)}
+      badge.querySelector('svg').style.display = ${JSON.stringify(label==='正在看视频'?'':'none')}
       const frame = el.getBoundingClientRect()
       const w = badge.offsetWidth, h = badge.offsetHeight, gap = 10
       const clamp = (v, max) => Math.max(4, Math.min(v, max - 4))
@@ -507,7 +509,7 @@ export class AiPointer {
     if (!parent.isVisible() || parent.isMinimized()) return
     const generation = ++this.generation
     if (!this.layer || this.layer.isDestroyed()) {
-      const win = new BrowserWindow({ parent, show: false, frame: false, transparent: true,
+      const win = new BrowserWindow({ parent, ...this.overlayBounds(parent), show: false, frame: false, transparent: true,
         focusable: false, skipTaskbar: true, hasShadow: false, resizable: false,
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } })
       win.setIgnoreMouseEvents(true)

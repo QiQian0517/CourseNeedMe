@@ -276,7 +276,7 @@ async function exportAs(format: TranscriptFormat): Promise<void> {
       <SpeechRangePicker v-model="rangeDraft" />
       <p v-if="!selectedModel?.ready || !state.canDecode" class="note warning">
         <i class="fa-solid fa-circle-info"></i>
-        {{ !selectedModel?.ready ? '请先在设置中下载所选模型。' : state.decoder ? '识别引擎未加载。' : '请先配置 FFmpeg。' }}
+        {{ !selectedModel?.ready ? '请先在拓展 → 视频理解中下载所选模型。' : state.decoder ? '识别引擎未加载。' : '请先配置 FFmpeg。' }}
         <button class="text-btn" @click="checkTranscription">前往设置</button>
       </p>
       <p v-else-if="selectedModel" class="note">

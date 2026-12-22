@@ -26,6 +26,7 @@ type InvokeHandlers = {
 type SendHandlers = { [K in keyof SendApi]: (...args: SendApi[K]) => void }
 
 export interface IpcDeps {
+  http: import('./http').HttpService
   browser: Browser
   registry: VideoRegistry
   settings: SettingsStore
@@ -64,7 +65,13 @@ export function registerIpc(deps: IpcDeps): void {
   const passwords = new Passwords(browser, settings, deps.broadcastSettings)
   const ai = new Automation(deps, passwords)
   app.on('before-quit', () => ai.stop())
+  ipcMain.handle('course:video-active', () => settings.enabled('video'))
   const invokeHandlers: InvokeHandlers = {
+    'extensions.set': (_, id, enabled) => {
+      ai.native.set(id, enabled)
+      return publicSettings()
+    },
+    'learning.request': (_, name, args) => ai.learningRequest(name, args, true),
     'ai.state': () => ai.state(),
     'ai.change': (_, action, id, value) => ai.change(action, id, value),
     'ai.accounts': () => ai.accounts(),
@@ -151,6 +158,7 @@ export function registerIpc(deps: IpcDeps): void {
       })
       const dir = filePaths[0]
       if (canceled || !dir) return null
+      ai.native.check('settings.chooseDir')
       settings.update({ downloadDir: dir })
       deps.broadcastSettings()
       return settings.downloadDir
@@ -164,6 +172,7 @@ export function registerIpc(deps: IpcDeps): void {
         ...(process.platform === 'win32' ? { filters: [{ name: '程序', extensions: ['exe'] }] } : {})
       })
       if (canceled || !filePaths[0]) return deps.ffmpegInfo()
+      ai.native.check('settings.chooseFfmpeg')
       settings.update({ ffmpegPath: filePaths[0] })
       const info = await deps.refreshFfmpeg(filePaths[0])
       deps.broadcastSettings()
@@ -207,6 +216,7 @@ export function registerIpc(deps: IpcDeps): void {
         filters: [{ name: '视频和音频', extensions: MEDIA_EXTENSIONS }]
       })
       if (canceled || !filePaths[0]) return null
+      ai.native.check('transcribe.pickFile')
       return deps.transcribe.startFile(filePaths[0],range)
     },
 
@@ -221,6 +231,7 @@ export function registerIpc(deps: IpcDeps): void {
       await deps.refreshFfmpeg(settings.get().ffmpegPath)
     },
     'transcribe.selectModel': (_event, id) => deps.transcribe.selectModel(id),
+    'transcribe.acceleration': (_event, mode, install) => deps.transcribe.acceleration(mode, install),
     'transcribe.selectLanguage': (_event, language) => deps.transcribe.selectLanguage(language),
 
     'transcribe.exportFile': async (event, id, format) => {
@@ -281,6 +292,7 @@ export function registerIpc(deps: IpcDeps): void {
     const handler = (invokeHandlers as Record<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>)[method]
     if (typeof handler !== 'function') throw new Error(`未知的调用：${String(method)}`)
     try {
+      ai.native.check(method, args[0])
       return await handler(event, ...args)
     } catch (err) {
       throw new Error(errorMessage(err))
@@ -292,6 +304,7 @@ export function registerIpc(deps: IpcDeps): void {
     const handler = (sendHandlers as Record<string, (...args: unknown[]) => void>)[method]
     if (typeof handler !== 'function') return
     try {
+      ai.native.check(method)
       handler(...args)
     } catch (err) {
       log.error('ipc', `${method} 失败：${describeError(err)}`)

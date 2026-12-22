@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs'
 import { trackNetwork } from './automation/network'
 import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, dialog, Menu, session, type Session } from 'electron'
@@ -22,11 +23,11 @@ let downloads: DownloadManager | null = null
 let transcribe: TranscribeManager | null = null
 let quitting = false
 
-// 沿用旧版数据目录，升级后保留已下载的模型、设置和历史。
-app.setPath('userData', join(app.getPath('appData'), 'videodownloader'))
+// 正式版保留旧数据目录。开发版和测试分别隔离设置、会话、模型与单实例锁。
+app.setPath('userData', process.env.VD_SMOKE_USERDATA ?? join(app.getPath('appData'), app.isPackaged ? 'videodownloader' : 'CourseNeedMe-dev'))
+mkdirSync(app.getPath('userData'), {recursive:true})
+app.setPath('sessionData', app.getPath('userData'))
 const directHosts = configureDirectHosts(app.getPath('userData'))
-// 冒烟测试使用独立的用户数据目录，不触碰真实的设置与浏览数据。
-if (process.env.VD_SMOKE_USERDATA) app.setPath('userData', process.env.VD_SMOKE_USERDATA)
 log.init(join(app.getPath('userData'), 'logs'))
 
 // 同一时间只运行一个实例；再次启动时把已有窗口带到前台。
@@ -105,9 +106,10 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     function wireSession(ses: Session): void {
-      installNetworkSniffer(ses, registry)
+      installNetworkSniffer(ses, registry, () => settings.enabled('video'))
       installPermissionHandler(ses)
       ses.on('will-download', (_event, item, wc) => {
+        if (!settings.enabled('video')) return
         downloadManager.attachBrowserItem(item, wc && !wc.isDestroyed() ? wc.getURL() : '', !ses.isPersistent())
       })
     }
@@ -138,6 +140,7 @@ if (!app.requestSingleInstanceLock()) {
     const publicSettings = () => ({ ...settings.get(), downloadDir: settings.downloadDir })
 
     registerIpc({
+      http,
       browser,
       registry,
       settings,
@@ -175,12 +178,12 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 /** 监听所有响应头，把视频、播放列表识别出来交给登记表。 */
-function installNetworkSniffer(ses: Session, registry: VideoRegistry): void {
+function installNetworkSniffer(ses: Session, registry: VideoRegistry, active: () => boolean): void {
   trackNetwork(ses)
   ses.webRequest.onHeadersReceived((details, callback) => {
     try {
       // 没有 webContentsId 的是主进程自己的请求；出错状态码的响应不含可用的媒体信息。
-      if (details.webContentsId && details.statusCode > 0 && details.statusCode < 400) {
+      if (active() && details.webContentsId && details.statusCode > 0 && details.statusCode < 400) {
         const headers = details.responseHeaders ?? {}
         const contentRange = /\/(\d+|\*)\s*$/i.exec(headerValue(headers, 'content-range') ?? '')
         const contentLength = Number(headerValue(headers, 'content-length'))

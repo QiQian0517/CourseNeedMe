@@ -10,6 +10,7 @@ export interface ContextMenuActions {
   reload: () => void
   newTab: (url: string) => void
   notify: (level: ToastLevel, message: string) => void
+  videoEnabled: boolean
   downloadUrl: (url: string) => void
 }
 
@@ -26,7 +27,7 @@ export function showContextMenu(
   const srcUrl = params.srcURL
   const isMedia = params.mediaType === 'video' || params.mediaType === 'audio'
 
-  if (isMedia && srcUrl) {
+  if (actions.videoEnabled && isMedia && srcUrl) {
     if (srcUrl.startsWith('blob:')) {
       template.push({
         label: '下载此视频',

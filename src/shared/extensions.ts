@@ -1,0 +1,54 @@
+// Native extension protocol v1. Only bundled, explicitly registered contributions are accepted.
+export interface NativeExtension {
+  id: string
+  name: string
+  icon: string
+  description: string
+  apiVersion: 1
+  panels: readonly { id: string; icon: string; label: string }[]
+  toolPrefixes: readonly string[]
+  ipcPrefixes: readonly string[]
+  settings: readonly string[]
+}
+
+export const extensions = [{
+  id: 'video', icon: 'fa-photo-film', name: '视频理解', apiVersion: 1,
+  description: '识别和下载网页视频，截取片段、提取字幕并在本地转写。AI 可对当前普通标签页录屏、录音和定时截帧。',
+  panels: [
+    { id: 'videos', icon: 'fa-photo-film', label: '当前页面视频' },
+    { id: 'downloads', icon: 'fa-download', label: '下载任务' },
+    { id: 'transcribe', icon: 'fa-closed-captioning', label: '转写' }
+  ],
+  toolPrefixes: ['video_', 'screen_', 'record_', 'audio_clip', 'clip_', 'download_', 'model_', 'transcript_', 'task_', 'cache_clear'],
+  ipcPrefixes: ['videos.', 'downloads.', 'transcribe.', 'settings.chooseDir', 'settings.openDir',
+    'settings.chooseFfmpeg', 'settings.download', 'settings.pauseModel', 'settings.deleteModel'],
+  settings: ['downloadDir', 'ffmpegPath', 'maxConcurrent', 'segmentConcurrency', 'remuxToMp4']
+}, {
+  id: 'spatial', name: '图形与空间理解', apiVersion: 1, icon: 'fa-cube',
+  description: '供 AI 读取画布、查询和选择三维对象、测量距离与调整视角。实际能力取决于网页查看器。',
+  panels: [], toolPrefixes: ['canvas_', 'camera_', 'scene_'], ipcPrefixes: [], settings: []
+}, {
+  id:'learning', name:'自我学习和长期记忆', icon:'fa-book-open', apiVersion:1,
+  description:'独立保存技巧、偏好和踩坑记录，管理可复用的工作流。记忆与版本保存在本机，关闭后保留。',
+  panels:[{id:'learning',icon:'fa-book-open',label:'学习与记忆'}],
+  toolPrefixes:['memory_','workflow_'],ipcPrefixes:['learning.'],settings:[]
+}] as const satisfies readonly NativeExtension[]
+
+export type ExtensionId = typeof extensions[number]['id']
+export type PanelId = typeof extensions[number]['panels'][number]['id']
+export const extensionPanels = extensions.flatMap(ext => ext.panels.map(panel => ({...panel, owner: ext.id})))
+// Reject ambiguous registrations before any UI or AI tools become available.
+function unique(names: string[]) {
+  if (new Set(names).size !== names.length) throw Error('拓展注册名称冲突')
+}
+unique(extensions.map(e => e.id))
+unique(['ai','extensions','settings','history', ...extensionPanels.map(p => p.id)])
+for (const prefixes of [extensions.flatMap(e => [...e.toolPrefixes]), extensions.flatMap(e => [...e.ipcPrefixes])]) {
+  if (prefixes.some((p,i) => !p || prefixes.some((q,j) => j !== i && q.startsWith(p))))
+    throw Error('拓展接口前缀冲突')
+}
+export const ownerOfTool = (name: string) => extensions.find(ext => ext.toolPrefixes.some(p => name.startsWith(p)))
+export const entryName = (id: ExtensionId) => 'extension_' + id
+export function enabled(settings: {disabledExtensions: string[]} | null, id: ExtensionId) {
+  return !!settings && !settings.disabledExtensions.includes(id)
+}

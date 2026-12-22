@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { videoEnabled } from '../store'
 import AiMark from './AiMark.vue'
 import { computed, ref, watch } from 'vue'
 import { activeDownloads, setView, store } from '../store'
@@ -66,6 +67,7 @@ const toastText = computed(() => store.toast?.message ?? '')
 
     <button
       class="item"
+      v-if="videoEnabled"
       :class="{ dim: videoCount === 0, on: store.sidebarOpen && store.view === 'videos' }"
       :title="videoCount ? `当前页面发现 ${videoCount} 个视频` : '当前页面没有发现视频'"
       @click="setView('videos', { forceOpen: true })"
@@ -74,7 +76,7 @@ const toastText = computed(() => store.toast?.message ?? '')
       <span>{{ videoCount }}</span>
     </button>
     <button
-      v-if="store.downloads.length"
+      v-if="videoEnabled && store.downloads.length"
       class="item"
       :class="{ on: store.sidebarOpen && store.view === 'downloads' }"
       title="下载任务 (Ctrl+J)"

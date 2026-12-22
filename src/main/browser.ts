@@ -137,7 +137,7 @@ export class Browser {
     this.injecting = wc
     try { wc.sendInputEvent(event) } finally { this.injecting = undefined }
   }
-  isAiMouse?: (wc: WebContents, event: {type: string; x: number; y: number}) => boolean
+  isAiMouse?: (wc: WebContents, event: {type: string; x: number; y: number; frameId?:number}) => boolean
   onUserInput?: () => void
   private readonly tabs = new Map<number, Tab>()
   /** 标签页的显示顺序 */
@@ -219,7 +219,7 @@ export class Browser {
       minWidth: 720,
       minHeight: 480,
       show: false,
-      title: APP_NAME,
+      title: app.isPackaged ? APP_NAME : APP_NAME + ' · Dev',
       autoHideMenuBar: true,
       // 先铺一个与主题一致的底色，避免界面加载完成前闪白。
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1b1f' : '#f3f4f6',
@@ -375,11 +375,15 @@ export class Browser {
     return existing
   }
 
-  newTab(url?: string, opts: { historyPage?: 'user' | 'ai'; active?: boolean; after?: number; incognito?: boolean } = {}): Tab {
+  newTab(url?: string, opts: { historyPage?: 'user' | 'ai'; active?: boolean; after?: number; incognito?: boolean; popup?: import("electron").BrowserWindowConstructorOptions } = {}): Tab {
     const incognito = opts.incognito ?? (opts.after != null && !!this.tabs.get(opts.after)?.incognito)
     const group = incognito ? (this.group ??= this.deps.createPrivate()) : undefined
+    const popup = opts.popup
+    const child = (popup as { webContents?: WebContents } | undefined)?.webContents
     const view = new WebContentsView({
+      ...(child ? { webContents: child } : {}),
       webPreferences: {
+        ...popup?.webPreferences,
         preload: join(__dirname, '../preload/view.js'),
         session: group?.session ?? this.session,
         contextIsolation: true,
@@ -407,13 +411,20 @@ export class Browser {
     }
     this.attach(tab)
     if (opts.active !== false) this.activateTab(tab.id)
-    if (url) void this.load(tab, url)
+    if (popup) {
+      // Chromium owns navigation, including POST bodies and the opener relationship.
+      tab.returnTo = opts.after
+      const wcId = tab.wc.id
+      tab.wc.once('destroyed', () => {
+        if (this.win && this.tabs.has(tab.id)) this.closeTab(tab.id, wcId)
+      })
+    } else if (url) void this.load(tab, url)
     else void this.openHome(tab)
     this.emitTabs()
     return tab
   }
 
-  closeTab(id: number): void {
+  closeTab(id: number, destroyedId?: number): void {
     const tab = this.tabs.get(id)
     if (!tab) return
     const index = this.order.indexOf(id)
@@ -424,9 +435,9 @@ export class Browser {
       this.closedStack.push({ url: tab.url, id: tab.historyId })
       if (this.closedStack.length > MAX_CLOSED_TABS) this.closedStack.shift()
     }
-    this.deps.registry.close(tab.wc.id)
+    this.deps.registry.close(destroyedId ?? tab.wc.id)
     this.win?.contentView.removeChildView(tab.view)
-    if (!tab.wc.isDestroyed()) tab.wc.close()
+    if (destroyedId === undefined && !tab.wc.isDestroyed()) tab.wc.close()
 
     if (tab.incognito && !this.ordered().some(t => t.incognito)) this.endPrivate()
     if (this.activeId === id) {
@@ -687,7 +698,23 @@ export class Browser {
     wc.on('context-menu', (_event, params) => this.showContextMenu(tab, params))
     wc.on('will-navigate', (details) => this.handleExternalProtocol(details))
     wc.setWindowOpenHandler((details) => {
-      this.handleNewWindow(tab, details.url, details.disposition)
+      const url = details.url || 'about:blank'
+      if (url === 'about:blank' || /^https?:\/\//i.test(url)) {
+        return {
+          action: 'allow',
+          outlivesOpener: true,
+          overrideBrowserWindowOptions: {
+            webPreferences: {
+              session: wc.session, sandbox: true, contextIsolation: true, nodeIntegration: false,
+              webSecurity: true, allowRunningInsecureContent: false, webviewTag: false
+            }
+          },
+          createWindow: popup => this.newTab(undefined, {
+            after: tab.id, active: details.disposition !== 'background-tab', popup
+          }).wc
+        }
+      }
+      this.handleNewWindow(tab, url, details.disposition)
       return { action: 'deny' }
     })
     this.installShortcuts(wc)
@@ -772,6 +799,7 @@ export class Browser {
       },
       newTab: (url) => this.newTab(url, { after: tab.id }),
       notify: this.deps.notify,
+      videoEnabled: this.deps.settings.enabled('video'),
       downloadUrl: (url) => this.downloadFromPage(tab, url)
     })
   }
@@ -779,6 +807,7 @@ export class Browser {
   /** 右键菜单「下载此视频」：先登记到清单，再交给下载器。 */
   private downloadFromPage(tab: Tab, url: string): void {
     try {
+      if (!this.deps.settings.enabled('video')) return
       const entry = this.deps.registry.adopt(tab.wc.id, url)
       if (!entry) throw new Error('无法识别该视频地址')
       this.deps.downloads.add(this.deps.registry.toItem(entry), tab.url, {}, this.privateHttpFor(tab.wc.id))
@@ -957,8 +986,8 @@ export class Browser {
     wc.on('cursor-changed', (_, shape) => {
       if (wc === this.activeTab?.wc && this.aiControlsPage?.()) this.aiPointer.setShape(shape)
     })
-    wc.ipc.on('course:user-input', (_, input) => {
-      if (!input || !this.isAiMouse?.(wc, input)) this.onUserInput?.()
+    wc.ipc.on('course:user-input', (event, input) => {
+      if (!input || !this.isAiMouse?.(wc, {...input,frameId:event.senderFrame?.frameTreeNodeId})) this.onUserInput?.()
     })
     wc.on('before-input-event', (event, input) => {
       if (this.injecting === wc) return
@@ -1080,7 +1109,7 @@ export class Browser {
         this.toggleHistory()
         return true
       }
-      if (key === 'j') {
+      if (key === 'j' && this.deps.settings.enabled('video')) {
         this.send('show-view', 'downloads')
         return true
       }
@@ -1161,7 +1190,20 @@ export class Browser {
 
   /* ------------------------------ 页面脚本的 IPC ------------------------------ */
 
+  setVideoEnabled(active: boolean): void {
+    if (!active) this.aiPointer.finishVideo(true)
+    for (const tab of this.tabs.values()) {
+      if (tab.wc.isDestroyed()) continue
+      if (!active) this.deps.registry.reset(tab.wc.id)
+      for (const frame of tab.wc.mainFrame.framesInSubtree) {
+        try { frame.send('course:video-enabled', active) } catch { /* frame navigated */ }
+      }
+    }
+    this.emitVideos()
+  }
+
   handlePageReport(wcId: number, report: PageReport): void {
+    if (!this.deps.settings.enabled('video')) return
     this.deps.registry.applyPageReport(wcId, report)
   }
 
@@ -1181,6 +1223,7 @@ export class Browser {
 
   /** 用户点击「重新扫描」时让当前页面立即上报一次。 */
   rescan(): void {
+    if (!this.deps.settings.enabled('video')) return
     const tab = this.activeTab
     if (!tab || tab.wc.isDestroyed()) return
     try {

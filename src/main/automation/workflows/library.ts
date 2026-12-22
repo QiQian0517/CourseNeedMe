@@ -1,0 +1,441 @@
+import { DatabaseSync } from 'node:sqlite'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+type Row = Record<string, any>
+const uid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const digest = (s: string) => createHash('sha256').update(s).digest('hex')
+function atomic(file: string, body: string) {
+  const tmp = file + '.' + randomUUID() + '.tmp'
+  try {
+    writeFileSync(tmp, body, { flag: 'wx', mode: 0o600, flush: true })
+    renameSync(tmp, file)
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+}
+function read(file: string) {
+  const stat = lstatSync(file)
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 2000000) throw Error('无效的记忆文件')
+  return readFileSync(file, 'utf8')
+}
+function safe(value: unknown) {
+  const text = JSON.stringify(value)
+  if (
+    Buffer.byteLength(text) > 1500000 ||
+    /(?:Bearer\s+[\w./+-]{12,}|ai-[a-f0-9]{18,}\.token|-----BEGIN [\w ]*PRIVATE KEY|(?:password|密码|api[_-]?key|cookie|access_token|authorization)["']?\s*[:=：]\s*["']?[^\s"',}]{3,}|https?:\/\/[^\s"]+[?&](?:token|key|code|secret)=)/i.test(
+      text,
+    )
+  )
+    throw Error('内容过大或包含疑似敏感信息')
+}
+function terms(s: string) {
+  return [
+    ...new Set(
+      (s.toLowerCase().match(/[a-z0-9_-]+|[\u3400-\u9fff]+/g) ?? []).flatMap((w) =>
+        /^[\u3400-\u9fff]/.test(w) && w.length > 2
+          ? Array.from({ length: w.length - 1 }, (_, i) => w.slice(i, i + 2))
+          : [w],
+      ),
+    ),
+  ].slice(0, 64)
+}
+function info(row: Row) {
+  const { body, definition, ...card } = row
+  return {
+    ...card,
+    length: body.length,
+    summary: body.slice(0, 120),
+    requires: row.capabilities ?? definition?.requires ?? [],
+    writes: row.writes ?? (definition ? JSON.stringify(definition).includes('"op":"call"') : false),
+  }
+}
+export class LearningLibrary {
+  private db: DatabaseSync
+  private notes: string
+  private versions: string
+  private pending: string
+  private rows = new Map<string, Row>()
+  private lastScan = 0
+  private settings: string
+  private options = { autoLearn: true }
+  generation = 0
+  constructor(root: string) {
+    this.settings = join(root, 'preferences.json')
+    this.notes = join(root, 'memories')
+    this.versions = join(root, 'revisions')
+    this.pending = join(root, 'pending.json')
+    for (const folder of [root, this.notes, this.versions]) {
+      mkdirSync(folder, { recursive: true })
+      if (lstatSync(folder).isSymbolicLink()) throw Error('无效存储目录')
+    }
+    if (existsSync(this.settings)) this.options.autoLearn = JSON.parse(read(this.settings)).autoLearn !== false
+    this.db = new DatabaseSync(join(root, 'workflows.sqlite'))
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS versions(id TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY(id,rev));
+      CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, updated INTEGER, data TEXT NOT NULL);
+      PRAGMA user_version=1;`)
+    const latest = this.db
+      .prepare('SELECT data FROM versions v JOIN (SELECT id,max(rev) rev FROM versions GROUP BY id) USING(id,rev)')
+      .all()
+    for (const item of latest) {
+      const row = JSON.parse(String(item.data))
+      this.rows.set(row.id, row)
+    }
+    if (!latest.length) {
+      for (const file of readdirSync(this.versions)
+        .filter((f) => /^[\da-f-]{36}\.\d+\.json$/i.test(f))
+        .sort((a, b) => parseInt(a.split('.')[1]) - parseInt(b.split('.')[1]))) {
+        const row = JSON.parse(read(join(this.versions, file)))
+        if (uid.test(row.id) && file === row.id + '.' + row.revision + '.json') this.index([row])
+      }
+    }
+    if (existsSync(this.pending)) {
+      const rows = JSON.parse(read(this.pending))
+      if (!Array.isArray(rows) || rows.some((r) => !uid.test(r.id) || !Number.isSafeInteger(r.revision)))
+        throw Error('无效的恢复日志')
+      this.commit(rows)
+    }
+    this.refresh(true)
+  }
+  config(autoLearn?: boolean) {
+    if (typeof autoLearn === 'boolean') {
+      atomic(this.settings, JSON.stringify({ autoLearn }))
+      this.options.autoLearn = autoLearn
+      this.generation++
+    }
+    return { ...this.options, generation: this.generation }
+  }
+  purge(id: string, revision: number) {
+    if (!uid.test(id)) throw Error('条目不存在')
+    const row = this.lookup(id)
+    if (row.status !== 'trash' || row.revision !== revision) throw Error('仅可清空回收站内当前版本')
+    for (const f of readdirSync(this.versions))
+      if (f.startsWith(id + '.') && f.endsWith('.json')) rmSync(join(this.versions, f))
+    rmSync(join(this.notes, id + '.md'), { force: true })
+    this.db.prepare('DELETE FROM versions WHERE id=?').run(id)
+    this.db.prepare("DELETE FROM runs WHERE json_extract(data,'$.workflow')=?").run(id)
+    this.rows.delete(id)
+    this.generation++
+    return true
+  }
+  close() {
+    this.db.close()
+  }
+  private index(rows: Row[]) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const stmt = this.db.prepare('INSERT OR REPLACE INTO versions VALUES(?,?,?)')
+      for (const row of rows) stmt.run(row.id, row.revision, JSON.stringify(row))
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+    for (const row of rows) this.rows.set(row.id, row)
+  }
+  private commit(rows: Row[]) {
+    const journal = JSON.stringify(rows)
+    if (Buffer.byteLength(journal) > 1900000) throw Error('请分批处理')
+    atomic(this.pending, journal)
+    for (const row of rows) {
+      if (!uid.test(row.id) || !Number.isSafeInteger(row.revision)) throw Error('无效的版本')
+      atomic(join(this.versions, row.id + '.' + row.revision + '.json'), JSON.stringify(row))
+      if (row.kind === 'memory') {
+        const file = join(this.notes, row.id + '.md')
+        if (row.status === 'trash') rmSync(file, { force: true })
+        else atomic(file, row.body)
+      }
+    }
+    this.index(rows)
+    this.generation++
+    rmSync(this.pending, { force: true })
+  }
+  refresh(force = false) {
+    if (!force && Date.now() - this.lastScan < 2500) return
+    this.lastScan = Date.now()
+    for (const file of readdirSync(this.notes)) {
+      const id = file.slice(0, -3)
+      if (!file.endsWith('.md') || !uid.test(id)) continue
+      const old = this.rows.get(id)
+      if (old && (old.kind !== 'memory' || old.status === 'trash')) continue
+      let body: string
+      try {
+        body = read(join(this.notes, file))
+      } catch {
+        if (old) old.conflict = true
+        continue
+      }
+      if (body === old?.body) {
+        if (old) old.conflict = false
+        continue
+      }
+      try {
+        safe(body)
+      } catch {
+        if (old) old.conflict = true
+        continue
+      }
+      const row = this.version(
+        {
+          ...old,
+          id,
+          kind: 'memory',
+          verified: false,
+          title: old?.title || body.split('\n')[0].slice(0, 100) || id,
+          body,
+          source: '外部编辑',
+        },
+        '外部编辑',
+      )
+      this.commit([row])
+    }
+  }
+  private version(row: Row, note: string): Row {
+    const revision = (this.rows.get(row.id)?.revision ?? 0) + 1
+    return {
+      category: '未分类',
+      tags: [],
+      scope: '',
+      favorite: false,
+      status: 'active',
+      ...row,
+      revision,
+      updated: Date.now(),
+      note,
+      hash: digest(JSON.stringify([row.body, row.definition])),
+      conflict: false,
+    }
+  }
+  lookup(id: string, revision?: number): Row {
+    const latest = this.rows.get(id)
+    if (!latest) throw Error('条目不存在')
+    if (!revision || revision === latest.revision) return latest
+    const r = this.db.prepare('SELECT data FROM versions WHERE id=? AND rev=?').get(id, revision)
+    if (!r) throw Error('版本不存在')
+    return JSON.parse(String(r.data))
+  }
+  log(id: string, data: Row) {
+    this.generation++
+    this.db.prepare('INSERT OR REPLACE INTO runs VALUES(?,?,?)').run(id, Date.now(), JSON.stringify(data))
+    this.db.exec('DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY updated DESC LIMIT 300)')
+  }
+  runs() {
+    return this.db
+      .prepare('SELECT data FROM runs ORDER BY updated DESC LIMIT 300')
+      .all()
+      .map((r) => JSON.parse(String(r.data)))
+  }
+  private find(a: Row, local: boolean) {
+    const words = terms(a.query ?? '')
+    const candidates = []
+    const failures = new Map<string, number>(),
+      closed = new Set<string>()
+    for (const r of this.runs()) {
+      const id = r.workflow
+      if (!id || closed.has(id) || r.revision !== this.rows.get(id)?.revision) continue
+      if (r.state === 'completed') {
+        closed.add(id)
+        continue
+      }
+      if (r.state === 'failed' || r.state === 'timed_out') failures.set(id, Math.min(3, (failures.get(id) ?? 0) + 1))
+    }
+    for (const r of this.rows.values()) {
+      if (
+        (a.kind && r.kind !== a.kind) ||
+        (a.status !== 'all' && r.status !== (a.status ?? 'active')) ||
+        (a.category && r.category !== a.category && !r.category.startsWith(a.category + '/')) ||
+        a.tags?.some((t: string) => !r.tags.includes(t)) ||
+        (!local && r.conflict)
+      )
+        continue
+      if (!local && r.kind === 'workflow' && r.capabilities?.some((k: string) => a.unavailable?.includes(k))) continue
+      if (!local && r.scope && r.scope !== 'global' && r.scope !== a.scope && !a.scope?.endsWith('.' + r.scope))
+        continue
+      const title = [r.title, ...(r.tags ?? []), r.category, r.when, r.aliases?.join(' ')].join(' ').toLowerCase()
+      const body = r.body.toLowerCase()
+      const matched = words.filter((w) => title.includes(w) || body.includes(w))
+      if (words.length && !matched.length) continue
+      const penalty = failures.get(r.id) || 0
+      if (!local && r.avoid && a.query && r.avoid.length > 2 && a.query.includes(r.avoid)) continue
+      const score =
+        matched.reduce((n, w) => n + (title.includes(w) ? 4 : 1), 0) +
+        (r.favorite ? 6 : 0) +
+        (r.scope && r.scope === a.scope ? 5 : 0) +
+        (r.verified ? 2 : 0) +
+        (r.type === 'preference' && r.verified ? 8 : 0) -
+        (r.stale ? 8 : 0) -
+        penalty * 4
+      const pos = Math.max(0, body.indexOf(matched.find((w) => body.includes(w)) || '') - 20)
+      const reason = [
+        r.favorite ? '收藏' : '',
+        r.scope === a.scope && r.scope ? '范围匹配' : '',
+        ...matched.slice(0, 5),
+        penalty ? '最近运行失败' : '',
+        r.stale ? '待复核' : '',
+        r.type === 'preference' && !r.verified ? '尚未确认的偏好' : '',
+      ].filter(Boolean)
+      candidates.push({ r, score, reason, excerpt: r.body.slice(pos, pos + 100) })
+    }
+    candidates.sort((a, b) => b.score - a.score || b.r.updated - a.r.updated)
+    const offset = a.offset ?? 0
+    return {
+      total: candidates.length,
+      items: candidates
+        .slice(offset, offset + Math.min(a.limit ?? 3, 100))
+        .map(({ r, reason, excerpt }) =>
+          local
+            ? { ...info(r), reason }
+            : {
+                id: r.id,
+                kind: r.kind,
+                title: r.title,
+                revision: r.revision,
+                category: r.category,
+                scope: r.scope,
+                type: r.type,
+                verified: !!r.verified,
+                when: r.when?.slice(0, 120),
+                avoid: r.avoid?.slice(0, 120),
+                excerpt,
+                reason,
+                requires: r.capabilities ?? r.definition?.requires ?? [],
+                writes: info(r).writes,
+              },
+        ),
+    }
+  }
+  request(name: string, a: Row, local = false): any {
+    if (!local && !this.options.autoLearn && (name.endsWith('save') || name.endsWith('manage')))
+      throw Error('用户已关闭自动学习')
+    this.refresh(name.endsWith('save') || name.endsWith('manage'))
+    const kind = name.startsWith('memory_') ? 'memory' : 'workflow'
+    if (name.endsWith('_find')) return this.find({ ...a, kind: kind === 'workflow' ? kind : a.kind }, local)
+    if (name.endsWith('_get')) {
+      const r = this.lookup(a.id, a.revision)
+      if (r.kind !== kind || (!local && this.lookup(a.id).conflict)) throw Error('条目不可用')
+      if (a.part === 'history') {
+        return this.db
+          .prepare('SELECT data FROM versions WHERE id=? ORDER BY rev DESC LIMIT ? OFFSET ?')
+          .all(a.id, Math.min(a.limit ?? 40, 100), a.offset ?? 0)
+          .map((v) => info(JSON.parse(String(v.data))))
+      }
+      const base = {
+        ...info(r),
+        references: [...this.rows.values()]
+          .filter((v) => v.memoryIds?.includes(r.id))
+          .map((v) => ({ id: v.id, title: v.title })),
+        missing: (r.memoryIds ?? []).filter((id: string) => this.rows.get(id)?.status !== 'active'),
+      }
+      if (a.part === 'summary') return base
+      const sections = r.body.split(/(?=^#{1,6} )/m) as string[]
+      const body = a.section
+        ? (sections.find(
+            (s) =>
+              s
+                .split('\n')[0]
+                .replace(/^#+\s*/, '')
+                .trim() === a.section,
+          ) ?? '')
+        : r.body
+      const offset = a.offset ?? 0,
+        limit = a.limit ?? (local ? 1500000 : 4000)
+      return {
+        ...base,
+        definition: a.part === 'guide' ? undefined : r.definition,
+        sections: sections
+          .map((s) => s.split('\n')[0])
+          .filter((s) => s.startsWith('#'))
+          .slice(0, 100),
+        body: a.part === 'definition' ? undefined : body.slice(offset, offset + limit),
+        next: offset + limit < body.length ? offset + limit : undefined,
+      }
+    }
+    const prior = (id: string) => {
+      const old = this.lookup(id)
+      if (old.kind !== kind || old.revision !== (a.revisions?.[id] ?? a.expectedRevision) || old.conflict)
+        throw Error('版本冲突，请刷新后再试')
+      return old
+    }
+    if (name.endsWith('_save')) {
+      const old = a.id ? prior(a.id) : null
+      const { expectedRevision, guide, draft, note, ...attrs } = a
+      const body = kind === 'memory' ? a.body : (guide ?? old?.body ?? '')
+      const title =
+        a.title ||
+        old?.title ||
+        a.definition?.metadata?.name ||
+        body
+          .split('\n')[0]
+          .replace(/^#+\s*/, '')
+          .slice(0, 100) ||
+        '未命名'
+      if (typeof title !== 'string' || title.length > 160) throw Error('标题过长')
+      if (!local && (a.type ?? old?.type) === 'preference') attrs.verified = false
+      if (!local && old?.type === 'preference' && old.verified) throw Error('用户已确认的偏好请另存草稿')
+      const row = this.version(
+        {
+          type: 'note',
+          ...old,
+          ...attrs,
+          title,
+          id: old?.id ?? randomUUID(),
+          kind,
+          body,
+          source: a.source ?? (local ? '用户' : 'AI'),
+          status: draft ? 'draft' : draft === false ? 'active' : (old?.status ?? 'active'),
+        },
+        note ?? '保存',
+      )
+      safe(row)
+      const similar = this.find({ kind, query: title, scope: attrs.scope, limit: 3 }, false).items.filter(
+        (r) => r.id !== row.id,
+      )
+      this.commit([row])
+      return { id: row.id, revision: row.revision, hash: row.hash, similar }
+    }
+    if (!name.endsWith('_manage')) throw Error('未知操作')
+    const ids: string[] = a.ids ?? (a.id ? [a.id] : [])
+    if (!ids.length || new Set(ids).size !== ids.length) throw Error('请选择条目')
+    const rows = ids.map((id) => {
+      const old = prior(id),
+        r = { ...old }
+      if (!local && old.type === 'preference' && old.verified) throw Error('请用户管理已确认偏好')
+      switch (a.action) {
+        case 'move':
+          r.category = a.category ?? '未分类'
+          break
+        case 'tag':
+          r.tags = a.tags ?? []
+          break
+        case 'favorite':
+          r.favorite = a.favorite ?? !r.favorite
+          break
+        case 'trash':
+          r.status = 'trash'
+          break
+        case 'restore':
+        case 'publish':
+          r.status = 'active'
+          break
+        case 'archive':
+          r.status = 'archived'
+          break
+        case 'stale':
+          r.stale = !r.stale
+          break
+        case 'rollback':
+          if (!a.revision) throw Error('请指定历史版本')
+          Object.assign(r, this.lookup(id, a.revision))
+          break
+        default:
+          throw Error('未知操作')
+      }
+      safe(r)
+      return this.version(r, a.action)
+    })
+    this.commit(rows)
+    return rows.map((r) => ({ id: r.id, revision: r.revision }))
+  }
+}

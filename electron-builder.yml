@@ -13,6 +13,8 @@ files:
 asarUnpack:
   - node_modules/sherpa-onnx-*/**/*
 extraResources:
+  - from: src/main/transcribe/asr_gpu.py
+    to: asr_gpu.py
   - from: decoder
     to: decoder
     filter: ['ffmpeg', 'ffmpeg.exe', 'COPYING.LGPLv2.1']

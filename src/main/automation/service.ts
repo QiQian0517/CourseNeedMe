@@ -1,16 +1,41 @@
+import { Runtime } from './workflows/runner'
+import { domWatch } from './workflows/dom'
+import { templates } from './workflows/templates'
+import { sources } from './workflows/compiler'
+import { compile } from './workflows/compiler'
+import type { Host } from './workflows/events'
+import { pending } from './network'
+import { LearningLibrary } from './workflows/library'
+import { join } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { app, dialog, nativeImage, type WebFrameMain, type WebContents } from 'electron'
 import { searchTranscript } from '../../shared/transcriptSearch'
 import type { AiAction, AiState, TranscribeJobInfo } from '../../shared/types'
+import { delta as pixelDelta } from './screen'
+import { spatialRead } from './spatialTools'
+import { spatialCompute } from './spatialCompute'
+import { sceneBridge } from './sceneBridge'
+import { structurePort } from './spatialStructure'
+import { spatialOrbit } from './spatialOrbit'
+import { trackingFrame,visualAnchor } from './spatialTrack'
+import { spatialRegions } from './spatialRegions'
+import { spatialDraw } from './spatialDraw'
+import { spatialPixels } from './spatialPixels'
+import { spatialMath } from './spatialMath'
+import { NativeExtensions } from '../extensions'
+import { extensions, ownerOfTool, entryName } from '../../shared/extensions'
 import type { IpcDeps } from '../ipc'
 import type { Passwords } from '../passwords'
 import { toSrt, toText } from '../transcribe/formats'
+import { Sheets } from './sheets'
 import { Observer, Memory, diff } from './observe'
-import { actions, navigation, parseTool, failure } from './tools'
+import { actions, navigation, parseTool, failure, tools } from './tools'
 import { Usage } from './stats'
 import { AiKeyboard } from './keyboard'
 import { AiMouse } from './mouse'
+import { Recordings } from './recorder'
+import { Clips } from './clips'
 import { Frames } from './frames'
 import { pageCommand } from './page'
 import { LocalApi } from './http'
@@ -23,6 +48,7 @@ type PageContext = {
   account?: number
   frameSnapshot?: { token: string; frame: WebFrameMain; origin: string }
   frameList?: WebFrameMain[]
+  spatialFrames?: Map<string,WebFrameMain>
   dispose: () => void
 }
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -92,10 +118,50 @@ function publicStatus(job: TranscribeJobInfo) {
 export class Automation {
   private api?: LocalApi
   private starting = false
+  private sheets = new Sheets()
   private contexts = new Map<number, PageContext>()
   private downloads = new Map<number, PageContext>()
   private historyAllowed = false
+  readonly native: NativeExtensions
+  private workflows=new Runtime()
+  private workflowGuard=new AsyncLocalStorage<()=>void>()
+  private library?:LearningLibrary
+  private get learning(){
+    if(!this.deps.settings.enabled('learning'))throw Error('EXTENSION_DISABLED')
+    return this.library??=new LearningLibrary(join(app.getPath('userData'),'learning'))
+  }
+  learningRequest(name:string,args:Record<string,any>,local=false):any{
+    if(name==='workflow_help'){
+      if(args.template)return templates.find(t=>t.id===args.template)??{error:'模板不存在'}
+      return {templates:templates.map(({id,title,when})=>({id,title,when})),sources,
+        format:'{schemaVersion:1,metadata:{name},inputs:JSONSchema,limits:{timeoutMs,maxSteps,maxActions},buffers:[],watch:[],steps:[]}',
+        watch:'{id,source,target:{selector},condition:{textContainsAny,exists,visible},since:"step.begin",once:true,onMatch:[extract,freeze,emit,set,mark,release]}。工具事件指定 tool,phase=begin/success/failure；视觉可指定 region 或 buffer，color=#RRGGBB，threshold 为 0–1。',
+        nodes:'{op,as}。call(tool,args),if(test,then,elif,else),while(test,body,maxIterations),forEach(items,body),break,continue,wait(watch,timeoutMs),all/race(watches),set(key,value),timer(key,ms),awaitTimer(key),sleep(ms),mark(key),capture(region),freeze(buffer,postMs),extract(source,path,fields,column,aggregate),compute(code,input),emit/return(fields 或 value),invoke(workflow,revision,inputs),fail。',
+        conditions:'{eq:[{ref:"inputs.name"},"A"]}，支持 ne lt gt lte gte contains in match exists truthy all any not。引用仅通过 {ref:"变量.路径"}。先校验再运行，不保存临时句柄。'}
+    }
+    if(local&&name==='validate')return compile(args.definition,undefined,n=>this.visible(n),(id,rev)=>this.learning.lookup(id,rev).definition)
+    if(local&&name==='active')return {active:this.workflows.status()??null,...this.learning.config()}
+    if(local&&name==='autoLearn')return this.learning.config(args.enabled)
+    if(local&&name==='purge')return this.learning.purge(args.id,args.revision)
+    if(local&&name==='cancel')return this.workflows.read('workflow_cancel',args,this.browser.window!.webContents)
+    if(local&&name==='runs')return this.learning.runs()
+    if(!/^(memory|workflow)_(find|get|save|manage)$/.test(name))throw Error('未知操作')
+    const a=local?parseTool(name,args):args
+    if(!local&&a.tab&&name.endsWith('_find'))a.scope=new URL(this.context(a.tab).wc.getURL()).hostname
+    if(name==='workflow_save'&&!a.draft){
+      const plan=compile(a.definition,undefined,n=>this.visible(n),(id,rev)=>this.learning.lookup(id,rev).definition)
+      a.capabilities=plan.required
+      a.writes=plan.writes
+    }
+    if(!local&&name.endsWith('_find'))a.unavailable=Object.keys(tools).filter(n=>!this.visible(n))
+    return this.learning.request(name,a,local)
+  }
+  private spatialSession=randomUUID()
   private extensionsAllowed = false
+  private visible(name: string) {
+    const owner = ownerOfTool(name)
+    return !owner || this.deps.settings.enabled(owner.id)
+  }
   private historyRevision = 0
   private historyIds = new Set<number>()
   private grant: ReturnType<Passwords['readGrant']> = null
@@ -112,6 +178,8 @@ export class Automation {
   private detachWindow?: () => void
   private keyboard: AiKeyboard
   private mouse: AiMouse
+  private recordings=new Recordings()
+  private clips=new Clips()
   private frames?: Frames
   private usage = new Usage()
   private busy = false
@@ -123,6 +191,26 @@ export class Automation {
     private deps: IpcDeps,
     private passwords: Passwords
   ) {
+    this.native = new NativeExtensions(deps, () => {
+      if(this.workflows.active?.plan.required.some((n:string)=>ownerOfTool(n)?.id==='video'))this.workflows.stop()
+      this.recordings.clear()
+      this.clips.clear()
+      this.frames?.cancel()
+      this.frames = undefined
+      if (ownerOfTool(this.last)?.id === 'video') this.revision++
+    }, () => {
+      if(this.workflows.active?.plan.required.some((n:string)=>ownerOfTool(n)?.id==='spatial'))this.workflows.stop()
+      this.spatialSession=randomUUID()
+      if (ownerOfTool(this.last)?.id === 'spatial') {
+        this.revision++
+        this.mouse.release()
+        this.keyboard.release()
+      }
+    },()=>{
+      this.workflows.clear()
+      this.library?.close()
+      this.library=undefined
+    })
     this.extensionsAllowed = deps.settings.aiExtensionsAllowed
     try { this.historyAllowed = this.browser.history.hasAiAccess() } catch { this.historyAllowed = false }
     try { this.grant = passwords.readGrant() } catch { this.grant = null }
@@ -147,6 +235,9 @@ export class Automation {
     clearTimeout(this.pauseTimer)
     this.pauseTimer = setTimeout(() => reason === 'manual' ? this.stop() : this.resume(), ms)
     if (first) {
+      this.workflows.stop()
+      this.recordings.interrupt()
+      this.clips.pause()
       this.revision++
       this.frames?.cancel()
       this.mouse.release()
@@ -168,6 +259,7 @@ export class Automation {
     this.publish()
   }
   private guard() {
+    this.workflowGuard.getStore()?.()
     const revision = this.execution.getStore()
     if (revision === undefined) return
     if (this.pauseReason) throw Error((this.pauseReason === 'manual' ? '用户主动暂停' : '用户操作打断，已自动暂停') +
@@ -195,6 +287,10 @@ export class Automation {
     this.browser.send('ai', this.state())
   }
   private remove(id: number) {
+    this.workflows.clear(id)
+    this.recordings.clear(id)
+    this.sheets.clear(id)
+    this.clips.clear(id)
     const g = this.contexts.get(id)
     if (g) { this.mouse.release(g.wc); this.keyboard.release(g.wc) }
     g?.dispose()
@@ -208,10 +304,14 @@ export class Automation {
     this.publish()
   }
   stop() {
+    this.recordings.clear()
+    this.workflows.clear()
+    this.sheets.clear()
     this.revision++
     this.clearPause()
     this.mouse.release()
     this.keyboard.release()
+    this.spatialSession=randomUUID()
     this.browser.aiPointer.destroy()
     this.detachWindow?.()
     this.detachWindow = undefined
@@ -253,11 +353,15 @@ export class Automation {
     if (current) this.remove(id)
     const revoke = () => this.remove(id)
     const nav = (_: unknown, url: string) => {
+      this.workflows.clear(id)
+      this.recordings.clear(id)
+      this.clips.clear(id)
       this.mouse.release(wc)
       this.keyboard.release(wc)
       if (site(url) !== origin) return revoke()
       const g = this.contexts.get(id)
       if (g) {
+        this.sheets.clear(id)
         g.memory = undefined
         g.frameSnapshot = undefined
         g.frameList = undefined
@@ -315,7 +419,7 @@ export class Automation {
       const api: LocalApi = new LocalApi((name, args) => {
         if (this.api !== api) throw Error('会话已结束')
         return this.record(name, args)
-      })
+      }, name => this.visible(name),id=>this.visible('clip_status')?(this.clips.file(id)??this.recordings.file(id)):undefined)
       this.api = api
       const win = this.browser.window!
       const close = () => {
@@ -408,9 +512,11 @@ export class Automation {
       const timer = setTimeout(
         () => {
           ipc.removeListener(channel, reply)
-          reject(Error('内嵌播放器响应超时'))
+          reject(Error(op==='spatial_surface'||args.spatial?'内嵌画布响应超时':'内嵌播放器响应超时'))
         },
-        op === 'video_list' || op === 'safe_view' ? 1200 : 12000
+        (op==='spatial_surface' && args.canvasId)||(op==='frame_rect'&&args.spatial)
+          ? (args.reveal?6000:2500)
+          : op === 'video_list' || op === 'spatial_surface'|| op === 'safe_view' ? 1200 : 12000
       )
       function reply(_: Electron.IpcMainEvent, response: any) {
         clearTimeout(timer)
@@ -503,6 +609,7 @@ export class Automation {
         throw Error('内嵌页面不允许截图')
     }
     if (!region || g.wc.getURL() !== page) throw Error('此页面不可截图')
+    if(args.audioOnly)return {time:0,viewport:region,image:nativeImage.createEmpty()}
     if (region.jpeg) {
       const image = nativeImage.createFromDataURL(region.jpeg)
       if (image.isEmpty()) throw Error('无法获取视频帧')
@@ -535,10 +642,13 @@ export class Automation {
   private async record(name:string,a:Record<string,any>) {
     const usage=this.usage, start=Date.now()
     try {
+      this.workflows.tool(name,'begin',0)
       const result=await this.run(name,a)
+      this.workflows.tool(name,result?.ok===false?'failure':'success',Date.now()-start)
       usage.record(name,Date.now()-start,result)
       return result
     } catch(error) {
+      this.workflows.tool(name,'failure',Date.now()-start)
       usage.record(name,Date.now()-start,null,error)
       throw error
     } finally { if(this.api?.url) this.publish() }
@@ -546,16 +656,18 @@ export class Automation {
   private observer(g:PageContext){
     return new Observer(g.memory??=new Memory(),g.wc,this.browser.window!.webContents,
       (n,args)=>this.execute(g,n,args),()=>this.capture(g,{width:Infinity},false),()=>this.check(g),
-      (w,h)=>this.browser.aiPointer.coordinates(w,h))
+      (w,h)=>this.browser.aiPointer.coordinates(w,h),
+      (id,jpeg,w,h)=>this.sheets.save(g.id,id,jpeg,w,h))
   }
   private async sequence(a:Record<string,any>){
-    const allowed=new Set([...actions,'page_text','page_find','page_ready','page_locate','page_snapshot',
+    const allowed=new Set([...actions,'page_text','page_tables','page_find','page_ready','page_locate','page_snapshot',
       'page_assert','page_diff','page_hit_test','mouse_probe','mouse_hover','browser_screenshot','browser_screenshot_region'])
     let images=0
     const plan=a.steps.map(({action,...args}:any,index:number)=>{
       if(!allowed.has(action)||args.password || (args.tab!==undefined && args.tab!==a.tab)) throw Error('序列包含不允许的操作')
       const parsed=parseTool(action,{...args,tab:a.tab})
-      if(action.startsWith('browser_screenshot')||parsed.observe?.screenshot) {
+      const capture=action.startsWith('browser_screenshot')?parsed:parsed.observe?.screenshot
+      if(capture&&!capture.captureOnly) {
         if(++images>1 || index!==a.steps.length-1) throw Error('仅序列末尾可返回一张图片')
       }
       return {action,args:parsed}
@@ -568,7 +680,12 @@ export class Automation {
         this.check(g)
         if(g.wc.getURL()!==initial||g.wc.isLoadingMainFrame()) throw Error('页面已变化，请核对后继续')
         if(Date.now()-start>60000) throw Error('序列超时')
-        const result=await this.perform(step.action,step.args)
+        this.workflows.tool(step.action,'begin',0)
+        const stepTime=performance.now()
+        const result=await this.perform(step.action,step.args).catch(e=>{
+          this.workflows.tool(step.action,'failure',performance.now()-stepTime);throw e
+        })
+        this.workflows.tool(step.action,result?.ok===false?'failure':'success',performance.now()-stepTime)
         this.guard()
         const failed=result?.ok===false||result?.ready===false
         if(failed || !a.returnSteps || a.returnSteps.includes(index)) {
@@ -619,17 +736,19 @@ export class Automation {
   private async run(name: string, a: Record<string, any>) {
     if(name==='session_stats') return this.usage.report()
     if (this.pauseReason && name === 'app_status') return this.operation(name, a)
-    const read = ['app_status', 'model_list', 'model_status', 'browser_tabs', 'browser_wait', 'browser_screenshot',
+    const read = spatialRead(name,a) || (extensions.some(e => entryName(e.id) === name) && a.action !== 'enable') || ['workflow_help','memory_find','memory_get','workflow_find','workflow_get','workflow_status','workflow_result','record_status','record_result','image_sheet','image_get','app_status', 'model_list', 'model_status', 'browser_tabs', 'browser_wait', 'browser_screenshot',
       'browser_screenshot_region','page_checkpoint','page_locate','page_hit_test','page_assert','page_ready','page_diff',
       'tabs_find', 'page_text', 'page_snapshot', 'page_find', 'page_select', 'page_markdown',
-      'page_links', 'page_images', 'page_tables', 'video_list', 'task_status', 'task_result',
+      'page_links', 'page_images', 'page_tables', 'video_list', 'task_status', 'task_result','clip_status',
       'download_list', 'transcript_list', 'transcript_get', 'vault_options'].includes(name) ||
       (name === 'browser_viewport' && !a.mode && a.zoom === undefined)
     if (this.pauseReason && name === 'history_list' && this.historyAllowed)
       return this.browser.history.forAI(a.query, a.offset, a.limit)
     if (!read && this.pauseReason) this.execution.run(this.revision, () => this.guard())
+    if(['workflow_status','workflow_cancel','workflow_result'].includes(name)&&this.visible(name))return this.workflows.read(name,a,this.browser.window!.webContents)
+    if(this.workflows.active?.plan.writes&&!read&&!name.startsWith('workflow_'))throw Error('WORKFLOW_BUSY')
     if (this.busy) throw Error('请等待上次调用完成')
-    if (!read && !name.startsWith('mouse_') && !name.startsWith('keyboard_')) {
+    if (!read && name!=='canvas_gesture' && !name.startsWith('mouse_') && !name.startsWith('keyboard_')) {
       this.mouse.release()
       this.keyboard.release()
     }
@@ -733,18 +852,105 @@ export class Automation {
     }
   }
 
-  private async operation(name: string, a: Record<string, any>): Promise<any> {
+  private workflowHost(g:PageContext,key:string):Host{
+    const {wc}=g,origin=wc.getURL(),frame=wc.mainFrame,service=this.api
+    const children=frame.framesInSubtree.filter(f=>f!==frame&&site(f.url))
+    const check=()=>{
+      this.check(g)
+      if(service!==this.api||wc.getURL()!==origin||wc.mainFrame!==frame||!this.deps.settings.enabled('learning'))throw Error('STALE_DOCUMENT')
+    }
+    const dom=async(op:string,args:any,index=-1)=>{
+      if(op!=='dispose')check()
+      let result
+      if(index>=0){
+        const child=children[index]
+        if(!child||child.isDestroyed()||child.detached)throw Error('STALE_DOCUMENT')
+        if(op==='dispose'){child.send('course:learning-dispose',key);return}
+        result=await this.childCommand(g,child,'workflow_dom',{key,op,args})
+      }else{
+        const code='('+domWatch.toString()+')(...'+JSON.stringify([key,op,args])+')'
+        result=await wc.executeJavaScriptInIsolatedWorld(4271,[{code}])
+      }
+      if(op!=='dispose')check()
+      return result
+    }
+    return {check,dom,pending:()=>pending(wc.session,wc.id),
+      subscribe:listener=>{
+        check()
+        wc.beginFrameSubscription(false,image=>{if(!image.isEmpty())listener(image)})
+        return ()=>{if(!wc.isDestroyed())wc.endFrameSubscription()}
+      },
+      inspect:async()=>{
+        const {viewport}=await this.capture(g,{audioOnly:true,width:Infinity},false)
+        return viewport
+      },
+      area:async b=>{
+        if(b.canvasId)return this.operation('canvas_snapshot',{tab:g.id,canvasId:b.canvasId},true)
+        if(b.target?.selector)return dom('rect',b.target.selector)
+        return b.region
+      },
+      screenshot:async()=>{
+        const {image,viewport}=await this.capture(g,{width:Infinity},false)
+        return {image,viewport}
+      },
+      call:async(name,args,deadline)=>{
+        check()
+        if(args.password||args.tab!=null)throw Error('禁止越权参数')
+        const parsed=parseTool(name,{...args,tab:g.id})
+        const current=this.workflows.active
+        if(!current)throw Error('INTERRUPTED')
+        return this.workflowGuard.run(()=>{
+          if(current.done)throw Error('INTERRUPTED')
+          if(deadline!==undefined&&current.now()>deadline)throw Error('TOO_LATE')
+        },()=>this.perform(name,parsed))
+      },
+      release:()=>{this.mouse.release(wc);this.keyboard.release(wc)},
+      media:async(cmd,a)=>{
+        if(cmd==='clear')return this.recordings.clear(g.id,a.id)
+        check()
+        if(cmd==='trim')return this.recordings.excerpt(g.id,a.id,a.startMs,a.endMs,this.deps.settings.get().ffmpegPath)
+        if(cmd==='start'){
+          const name=a.media==='audio'?'screen_audio':'screen_record'
+          const region=a.region??(a.target?.selector?await dom('rect',a.target.selector):undefined)
+          return this.operation(name,parseTool(name,{tab:g.id,duration:a.duration,maxBytes:a.mediaBytes,
+            ...(name==='screen_record'?{region,width:a.width,canvasId:a.canvasId,fps:a.fps,audio:a.audio}:{} )}))
+        }
+        return this.operation('record_'+cmd,{tab:g.id,id:a.id})
+      }}
+  }
+  private async operation(name: string, a: Record<string, any>,boundsOnly=false): Promise<any> {
+    if (!this.visible(name)) throw Error('EXTENSION_DISABLED')
     if (name === 'history_list' || name === 'history_open') return this.historyAction(name, a)
     const api = this.api
     if (!this.pauseReason && this.historyPage()) await this.closeHistoryPreview()
     this.guard()
     if (!api?.url || api !== this.api) throw Error('服务已关闭')
+    if(name==='workflow_run'||name==='workflow_validate'){
+      const g=this.context(a.tab)
+      if(!await this.execute(g,'safe_view',{}))throw Error('登录页已保护')
+      a.scope=new URL(g.wc.getURL()).hostname
+      return this.workflows.start(name,a,this.learning,n=>this.visible(n),key=>this.workflowHost(g,key))
+    }
+    if(ownerOfTool(name)?.id==='learning')return this.learningRequest(name,a)
+    if(name==='image_get')return this.sheets.get(a)
+    if(name==='image_sheet')return this.sheets.make(this.browser.window!.webContents,a.imageIds,a.tileWidth)
     const { transcribe, downloads, registry } = this.deps
+    const entry = extensions.find(e => entryName(e.id) === name)
+    if (entry) {
+      if (a.action === 'enable') {
+        if (!this.extensionsAllowed) throw Error('用户未授权开启拓展，请用户在拓展页手动开启')
+        this.native.set(entry.id, true)
+      }
+      const active = this.deps.settings.enabled(entry.id)
+      return { id: entry.id, name: entry.name, enabled: active, canEnable: this.extensionsAllowed && !this.pauseReason,
+        hint: active ? '请刷新工具列表' : this.extensionsAllowed ? (this.pauseReason ? '恢复操作后可开启' : '可请求开启拓展') : '请用户在拓展页开启' }
+    }
+    if (!this.visible(name)) throw Error('EXTENSION_DISABLED')
     if (name === 'app_status')
       return {
         version: app.getVersion(),
         actions: !this.pauseReason,
-        downloads: !this.pauseReason,
+        downloads: !this.pauseReason && this.deps.settings.enabled('video'),
         paused: !!this.pauseReason,
         pauseReason: this.pauseReason,
         pauseUntil: this.pauseUntil,
@@ -753,7 +959,8 @@ export class Automation {
         pollAfterMs: this.pauseReason ? 2000 : 0,
         history: this.historyAllowed,
         extensions: this.extensionsAllowed,
-        extensionTypes: ['models'],
+        extensionTypes: ['native', 'models'],
+        nativeExtensions: extensions.map(e => ({id:e.id, enabled:this.deps.settings.enabled(e.id), entry:entryName(e.id)})),
         vault: this.fullVault ? 'full' : this.siteGrant ? 'site' : this.state().oneTimeTab ? 'once' : 'off'
       }
     if (name.startsWith('model_')) {
@@ -946,6 +1153,279 @@ export class Automation {
     }
     const observer=this.observer(g)
     if (a.imageId) a=await observer.map(a)
+    if(ownerOfTool(name)?.id==='spatial'){
+      if (this.suspended) throw Error('正在截帧')
+      const read=spatialRead(name,a)
+      const verify=()=>{
+        check()
+        if(!this.visible(name))throw Error('EXTENSION_DISABLED')
+      }
+      const main=g.wc.mainFrame
+      const embedded=g.spatialFrames?.get(a.canvasId)
+      const frameBox=async(f:WebFrameMain,point?:{x:number;y:number},reveal=false)=>{
+        // Walk from the outermost document so every parent can verify its own hit.
+        const chain:WebFrameMain[]=[]
+        for(let node=f;node!==main;){
+          if(chain.length>=8||node.isDestroyed()||node.detached||!node.parent||
+             !site(node.url)||site(node.url)!==node.origin)throw Error('STALE_SCENE')
+          chain.unshift(node)
+          node=node.parent
+        }
+        let x=0,y=0,left=0,top=0,right=Infinity,bottom=Infinity,parent=main
+        for(const node of chain){
+          verify()
+          const child=parent.frames.indexOf(node)
+          if(child<0)throw Error('STALE_SCENE')
+          const request={child,spatial:true,reveal,point:point?{x:point.x-x,y:point.y-y}:undefined}
+          const box=parent===main?await execute('frame_rect',request):await this.childCommand(g,parent,'frame_rect',request)
+          verify()
+          if(parent.frames[child]!==node||node.detached)throw Error('STALE_SCENE')
+          left=Math.max(left,x+box.clip.x)
+          top=Math.max(top,y+box.clip.y)
+          right=Math.min(right,x+box.clip.x+box.clip.width)
+          bottom=Math.min(bottom,y+box.clip.y+box.clip.height)
+          x+=box.x
+          y+=box.y
+          parent=node
+        }
+        return {x,y,depth:chain.length,clip:{x:left,y:top,width:Math.max(0,right-left),height:Math.max(0,bottom-top)}}
+      }
+      const translated=(item:any,box:any)=>{
+        const x=Math.max(box.clip.x,item.clip.x+box.x),y=Math.max(box.clip.y,item.clip.y+box.y)
+        const width=Math.max(0,Math.min(box.clip.x+box.clip.width,item.clip.x+box.x+item.clip.width)-x)
+        const height=Math.max(0,Math.min(box.clip.y+box.clip.height,item.clip.y+box.y+item.clip.height)-y)
+        return {...item,embedded:true,frameDepth:box.depth,rect:{...item.rect,x:item.rect.x+box.x,y:item.rect.y+box.y},clip:{x,y,width,height}}
+      }
+      const surface=async (point?:{x:number;y:number},reveal=false,hoverText=false)=>{
+        if(embedded){
+          if(embedded.isDestroyed()||embedded.detached)throw Error('STALE_SCENE')
+          if(reveal){
+            // Preflight the leaf before scrolling any parent of an obsolete handle.
+            if(!await this.childCommand(g,embedded,'spatial_surface',{canvasId:a.canvasId}))throw Error('STALE_SCENE')
+            await frameBox(embedded,undefined,true)
+            if(!await this.childCommand(g,embedded,'spatial_surface',{canvasId:a.canvasId,reveal:true}))throw Error('STALE_SCENE')
+            verify()
+          }
+          const box=await frameBox(embedded,point)
+          const local=point?{x:point.x-box.x,y:point.y-box.y}:undefined
+          const child=await this.childCommand(g,embedded,'spatial_surface',{canvasId:a.canvasId,point:local,hoverText})
+          verify()
+          if(!child)throw Error('STALE_SCENE')
+          if(child.blocked)throw Error('OCCLUDED')
+          return translated(child,box)
+        }
+        const result=await execute('spatial_surface',{canvasId:a.canvasId,point,reveal})
+        verify()
+        if(!result)throw Error('STALE_SCENE')
+        if(result.blocked)throw Error('OCCLUDED')
+        return result
+      }
+      const s=await surface(undefined,a.reveal)
+      if(name==='canvas_list'){
+        const frames=new Map<string,WebFrameMain>()
+        const extras=await Promise.all(main.framesInSubtree.filter(f=>f!==main&&site(f.url)).slice(0,16).map(async f=>{
+          try{
+            const list=await this.childCommand(g,f,'spatial_surface',{})
+            if(!list.length)return []
+            const box=await frameBox(f)
+            return list.map((v:any)=>{frames.set(v.canvasId,f);return translated(v,box)})
+          }catch{return []}
+        }))
+        verify()
+        g.spatialFrames=frames
+        return [...s,...extras.flat()].slice(0,100)
+      }
+      const regions=async(limit:number)=>{
+        const {image,viewport}=await this.capture(g,{width:Infinity},false)
+        verify()
+        const result=spatialRegions(image,viewport,s,{...a,limit})
+        const picks=[]
+        for(const p of result.picks){
+          try{
+            const current=await surface({x:Math.floor(s.rect.x+p.x*s.rect.width/100),y:Math.floor(s.rect.y+p.y*s.rect.height/100)})
+            if(JSON.stringify(current.rect)!==JSON.stringify(s.rect))throw Error('STALE_SCENE')
+            picks.push(p)
+          }catch(e){if(!(e instanceof Error&&e.message==='OCCLUDED'))throw e}
+        }
+        verify()
+        return {...result,picks}
+      }
+      if(name==='canvas_regions')return regions(a.limit)
+      if(name==='canvas_snapshot'){
+        if(s.clip.width<1||s.clip.height<1)throw Error('OCCLUDED')
+        if(boundsOnly)return s.clip
+        return {...await observer.screenshot({...a,region:s.clip}),canvasId:a.canvasId,rect:s.rect}
+      }
+      if(name==='canvas_gesture'||name==='canvas_probe'||name==='canvas_find'||name==='canvas_reframe'||name==='canvas_orbit'){
+        if(s.kind!=='canvas'&&s.kind!=='svg')throw Error('UNSUPPORTED')
+        const at=(x:number,y:number)=>{
+          const unit=a.unit??'percent'
+          const u=x/(unit==='percent'?100:unit==='px'?s.width:s.rect.width)
+          const v=y/(unit==='percent'?100:unit==='px'?s.height:s.rect.height)
+          if(!(u>=0&&u<=1&&v>=0&&v<=1))throw Error('坐标超出画布')
+          return {x:Math.floor(s.rect.x+Math.min(s.rect.width-1,s.rect.width*u)),y:Math.floor(s.rect.y+Math.min(s.rect.height-1,s.rect.height*v))}
+        }
+        const safe=async(op:string,b:any)=>{
+          if(op==='browser_click_point'){
+            const current=await surface({x:b.x,y:b.y})
+            if(JSON.stringify(current.rect)!==JSON.stringify(s.rect))throw Error('STALE_SCENE')
+            if(embedded&&b.preview)return b
+          }
+          return execute(op,b)
+        }
+        const spatialFrame=embedded?{...await frameBox(embedded),id:embedded.frameTreeNodeId}:undefined
+        const mouse=(op:string,b:any)=>this.mouse.run(g.wc,op,{unit:'px',...b,spatialFrame},verify,safe)
+        if(name==='canvas_reframe'||name==='canvas_orbit'){
+          const readFrame=async()=>{
+            const {image,viewport}=await this.capture(g,{width:Infinity},false)
+            verify()
+            const current=await surface()
+            if(current.epoch!==s.epoch||JSON.stringify([current.rect,current.clip])!==JSON.stringify([s.rect,s.clip]))throw Error('STALE_SCENE')
+            return trackingFrame(image,viewport,s.clip)
+          }
+          if(name==='canvas_orbit'){
+            return spatialOrbit(a,{
+              at,percent:p=>({x:100*(p.x+.5-s.rect.x)/s.rect.width,y:100*(p.y+.5-s.rect.y)/s.rect.height}),
+              check:async p=>{await safe('browser_click_point',{...p,preview:true,mouse:true})},
+              move:async p=>{await mouse('mouse_move',{...p,durationMs:90});await delay(a.waitMs);verify()},
+              drag:async (from,to)=>{await mouse('mouse_drag',{...from,toX:to.x,toY:to.y,button:a.button,durationMs:320});await delay(a.settleMs);verify()},
+              read:readFrame,
+              text:async p=>{
+                const top=await observer.state(true,p)
+                const current=await surface(p,false,!!embedded)
+                if(current.epoch!==s.epoch||JSON.stringify(current.rect)!==JSON.stringify(s.rect))throw Error('STALE_SCENE')
+                return top.text+'\n'+(current.hoverText??'')
+              }
+            })
+          }
+          const start=at(a.x,a.y),goal=at(a.toX,a.toY)
+          await safe('browser_click_point',{...start,preview:true,mouse:true})
+          await safe('browser_click_point',{...goal,preview:true,mouse:true})
+          if(a.handle){
+            const h=at(a.handle[0],a.handle[1])
+            await mouse('mouse_move',{...h,durationMs:150})
+            await delay(Math.min(450,a.settleMs))
+            verify()
+          }
+          const match=visualAnchor(await readFrame(),start)
+          const history=[]
+          let pos=start
+          let error=Math.hypot(goal.x-pos.x,goal.y-pos.y)
+          for(let i=0;i<a.maxSteps&&error>a.toleranceCss;i++){
+            verify()
+            const k=Math.min(1,0.28*Math.min(s.clip.width,s.clip.height)/error)
+            const handle=a.handle?at(a.handle[0],a.handle[1]):pos
+            const end={x:Math.round(handle.x+(goal.x-pos.x)*k),y:Math.round(handle.y+(goal.y-pos.y)*k)}
+            await safe('browser_click_point',{...end,preview:true,mouse:true})
+            await mouse('mouse_drag',{x:Math.round(handle.x),y:Math.round(handle.y),toX:end.x,toY:end.y,button:a.button,durationMs:300})
+            await delay(a.settleMs)
+            verify()
+            const found=match(await readFrame())
+            if(!found)return {verified:false,reason:'TRACK_LOST',steps:i+1,history}
+            const residual=Math.hypot(goal.x-found.x,goal.y-found.y)
+            history.push({x:100*(found.x-s.rect.x)/s.rect.width,y:100*(found.y-s.rect.y)/s.rect.height,errorCss:residual,errorRatio:found.errorRatio})
+            if(residual>a.toleranceCss&&residual>=error-1)return {verified:false,reason:'NO_PROGRESS',steps:i+1,history}
+            error=residual
+            pos=found
+          }
+          return {verified:error<=a.toleranceCss,method:'visual_translation',unit:'percent',errorCss:error,steps:history.length,history}
+        }
+        if(name==='canvas_probe'||name==='canvas_find'){
+          const find=name==='canvas_find'
+          const points=find?(await regions(a.samples)).picks.map(p=>[p.x,p.y]):a.points
+          const seen=new Set<string>()
+          const hoverState=async(point?:{x:number;y:number})=>{
+            const top=await observer.state(true,point)
+            const current=await surface(point,false,!!embedded)
+            if(current.epoch!==s.epoch||JSON.stringify(current.rect)!==JSON.stringify(s.rect))throw Error('STALE_SCENE')
+            return embedded?{...top,text:top.text+'\n'+current.hoverText,cursor:current.cursor}:top
+          }
+          let before=await hoverState(),sampled=0
+          const results=[]
+          for(const [x,y] of points){
+            sampled++
+            const p=await mouse('mouse_move',{...at(x,y),durationMs:90})
+            await delay(a.waitMs);verify()
+            let after=await hoverState(p)
+            let addedText=diff(before,after).addedText
+            if(embedded&&!addedText.length&&a.waitMs<350){
+              // Allow one late subframe repaint, without replaying input.
+              await delay(350-a.waitMs)
+              verify()
+              after=await hoverState(p)
+              addedText=diff(before,after).addedText
+            }
+            before=after
+            if(!find)results.push({x,y,cursor:after.cursor,addedText})
+            else{
+              const label=addedText.join(' ').replace(/\s+/g,' ').trim().slice(0,420)
+              if(!label||seen.has(label)||(a.query&&!label.toLowerCase().includes(a.query.toLowerCase())))continue
+              seen.add(label)
+              const labelLines=addedText.map(line=>line.trim()).filter(Boolean).slice(0,6)
+              results.push({x,y,label,...(labelLines.length>1?{labelLines}:{})})
+              if(results.length>=a.limit)break
+            }
+          }
+          return find?{unit:'percent',source:'hover_text_delta',sampled,results}: {results}
+        }
+        const start=at(a.x,a.y)
+        await surface(start)
+        const before=a.feedback?await observer.pixels(s.clip).catch(()=>undefined):undefined
+        const send=async(op:string,b:any)=>{
+          verify()
+          const result=await mouse(op,b)
+          if(!before)return a.feedback?{...result,changed:null,verified:false}:result
+          try{
+            await delay(160)
+            verify()
+            const after=await observer.pixels(s.clip)
+            const area=pixelDelta(before,after,s.clip)
+            return {...result,changed:!!area,changedRegion:area,verified:false}
+          }catch{return {...result,changed:null,verified:false}}
+        }
+        const button=a.button??(a.action==='pan'?'right':'left')
+        if(['pan','rotate','drag'].includes(a.action)){
+          const end=at(a.toX,a.toY)
+          await surface(end)
+          return send('mouse_drag',{...start,toX:end.x,toY:end.y,button,durationMs:a.durationMs})
+        }
+        if(['zoom','wheel'].includes(a.action))return send('mouse_wheel',{...start,deltaX:0,deltaY:a.deltaY})
+        if(a.action==='hover')return send('mouse_move',{...start,durationMs:a.durationMs})
+        return send('mouse_click',{...start,button,count:a.action==='doubleClick'?2:1,holdMs:40})
+      }
+      const t=this.browser.activeTab!
+      const label=name.startsWith('camera_')?'正在调整视角':name==='scene_select'?'正在选择对象':'正在分析场景'
+      const finish=read||s.clip.width<16||s.clip.height<16?undefined:await this.browser.aiPointer.watchVideo(t.view.getBounds(), t.fit*g.wc.getZoomFactor(),s.clip,label)
+      try{
+        verify()
+        const frame=embedded??main
+        const meta={origin:frame.origin,epoch:s.epoch,index:s.index,write:!read,session:this.spatialSession}
+        const bridge=async(args:Record<string,any>)=>{
+          verify()
+          if(frame.detached||frame.top!==g.wc.mainFrame||frame.origin!==meta.origin)throw Error('STALE_SCENE')
+          const code='('+sceneBridge.toString()+')('+[name,args,meta].map(v=>JSON.stringify(v)).join(',')+',('+spatialMath.toString()+')(),('+spatialPixels.toString()+'),('+spatialDraw.toString()+'),('+structurePort.toString()+'))'
+          let timer: ReturnType<typeof setTimeout>|undefined
+          const value=await Promise.race([embedded?frame.executeJavaScript(code+'.catch(e=>({bridgeError:String(e.message).slice(0,50)}))'):g.wc.executeJavaScript(code),new Promise<never>((_,reject)=>{
+            timer=setTimeout(()=>reject(Error('BUDGET_EXCEEDED')),8000)
+          })]).finally(()=>clearTimeout(timer))
+          verify()
+          if(frame.detached||frame.top!==g.wc.mainFrame||frame.origin!==meta.origin)throw Error('STALE_SCENE')
+          if(embedded&&value?.bridgeError)throw Error(value.bridgeError)
+          if(!value||JSON.stringify(value).length>1500000)throw Error('BUDGET_EXCEEDED')
+          return value
+        }
+        if(name==='scene_compute'){
+          const {script,...args}=a
+          if(a.operation==='script'){
+            if(!script)throw Error('INVALID_ARGUMENT')
+            return await spatialCompute(script,await bridge({...args,operation:'inputs'}),verify)
+          }
+          if(script!==undefined)throw Error('INVALID_ARGUMENT')
+        }
+        const result=await bridge(a)
+        return name==='canvas_inspect'?{...s,...result}:result
+      }finally{finish?.()}
+    }
     if(name==='page_checkpoint')return observer.checkpoint(a.checkpoint)
     if (name==='page_ready') return observer.waitFor(a)
     if (name==='page_diff') return observer.compare(a)
@@ -1074,11 +1554,31 @@ export class Automation {
         .list()
         .filter((d) => this.downloads.get(d.id) === g)
         .map(({ id, status, percent, received, total }) => ({ id, status, percent, received, total }))
-    if (name === 'video_download' || name === 'transcript_start') {
+    if(name==='record_clear')return this.recordings.clear(g.id,a.id)
+    if(['record_status','record_result','record_stop'].includes(name))
+      return this.recordings.read(name,a,api.url,this.browser.window!.webContents)
+    if(['screen_record','screen_audio','screen_frames'].includes(name)){
+      const id=randomUUID()
+      return this.recordings.start(name,a,{wc:g.wc,check,rect:async()=>{
+        if(a.canvasId)return this.operation('canvas_snapshot',{tab:g.id,canvasId:a.canvasId},true)
+        if(a.element!==undefined)return execute('record_rect',{id,snapshot:a.snapshot,element:a.element})
+        return a.region
+      },capture:async audioOnly=>{
+        const {viewport,image}=await this.capture(g,{width:Infinity,audioOnly},false)
+        return {viewport,image:audioOnly?undefined:image}
+      }})
+    }
+    if(name==='clip_clear')return this.clips.clear(g.id,a.id)
+    if(name==='clip_status'||name==='clip_cancel')return this.clips.status(g.id,a.id,api.url,name==='clip_cancel')
+    if (name === 'video_download' || name === 'transcript_start'||name==='video_clip'||name==='audio_clip') {
       const entry = registry.get(g.wc.id, a.video_id)
       if (!entry) throw Error('此视频不可用')
       const item = registry.toItem(entry)
       if (item.drm) throw Error('受保护的视频不可用')
+      if(name==='video_clip'||name==='audio_clip'){
+        check()
+        return this.clips.start(a as Parameters<Clips['start']>[0],{kind:item.kind,url:item.url,duration:item.duration,pageUrl:url},this.deps.http,this.deps.settings.get().ffmpegPath)
+      }
       if (name === 'video_download') {
         const previous = downloads.list()
         const task = downloads.add(item, url)
@@ -1119,7 +1619,23 @@ export class Automation {
       return {ok:true,points:trace.points.length}
     }
     if (name.startsWith('mouse_')) {
-      const {path,...result}=await this.mouse.run(g.wc, name, a, check, execute)
+      let before:Buffer|undefined
+      let area:Electron.Rectangle|undefined
+      const beforeStroke=async (region:Electron.Rectangle)=>{
+        area=region
+        before=await observer.pixels(region)
+      }
+      const {path,...result}=await this.mouse.run(g.wc,name,a.verify?{...a,beforeStroke}:a,check,execute)
+      if(before && area){
+        await delay(140)
+        check()
+        const after=await observer.pixels(area)
+        check()
+        const local=pixelDelta(before,after,area)
+        const changedRegion=local && {...local,x:area.x+local.x,y:area.y+local.y}
+        Object.assign(result,{changed:!!changedRegion,changedRegion,verification:'path_region_pixels'})
+        if(!changedRegion)Object.assign(result,{ok:false,code:'NO_VISUAL_CHANGE'})
+      }
       if(!path || !g.memory)return result
       const stamp=JSON.stringify(await execute('stamp',{}))
       const points=path.filter((_,i)=>i%Math.ceil(path.length/60)===0||i===path.length-1)
@@ -1194,6 +1710,11 @@ export class Automation {
       if (!player || player.protected) throw Error('此视频不可截帧')
       const job = new Frames(g.id, url, a, player.duration)
       const finish = await this.watching(g, { ...a, binding })
+      if (!this.visible(name)) {
+        finish()
+        throw Error('拓展已关闭')
+      }
+      check()
       this.frames = job
       this.suspended = true
       void job
@@ -1225,7 +1746,9 @@ export class Automation {
         const bounds = tab.view.getBounds()
         const scale = tab.fit * g.wc.getZoomFactor()
         const typing = name === 'browser_type' || name === 'browser_key'
-        await this.browser.aiPointer.show(win, bounds, rect, scale, typing).catch(() => this.browser.aiPointer.hide())
+        const fast=!!this.workflowGuard.getStore()&&!typing&&!rect.choice
+        const painting=this.browser.aiPointer.show(win,bounds,rect,scale,typing,false,false,fast).catch(()=>this.browser.aiPointer.hide())
+        if(!fast)await painting
         check()
         if (typing) {
           const label = name === 'browser_key' ? (a.key === ' ' ? 'Space' : a.key)
@@ -1266,7 +1789,7 @@ export class Automation {
         g.wc.isDestroyed() ||
         g.wc.getURL() !== url ||
         g.wc.isLoadingMainFrame()
-      for (let i = 0; i < 6 && !changed() && !failed; i++) await delay(40)
+      if(!this.workflowGuard.getStore())for (let i = 0; i < 6 && !changed() && !failed; i++) await delay(40)
       if (!this.api?.url) throw Error('服务已关闭')
       const added = this.browser
         .tabsState()

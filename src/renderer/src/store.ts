@@ -1,3 +1,4 @@
+import { enabled, extensionPanels, type ExtensionId } from '@shared/extensions'
 import { computed, reactive, ref } from 'vue'
 import type { Api } from '@shared/api'
 import type {
@@ -130,7 +131,15 @@ export function persistUi(): void {
 }
 
 /** 切换侧边栏页面。与 VS Code 一致：再次点击当前页面的图标会收起侧边栏。 */
+export const extensionSettings = ref<ExtensionId | null>(null)
+export const activePanels = computed(() => extensionPanels.filter(p => enabled(store.settings, p.owner)))
+export const videoEnabled = computed(() => enabled(store.settings, 'video'))
+function accessible(view: SidebarView): boolean {
+  return !extensionPanels.some(p => p.id === view && !enabled(store.settings, p.owner))
+}
 export function setView(view: SidebarView, options: { forceOpen?: boolean } = {}): void {
+  if (!accessible(view)) return
+  extensionSettings.value = null
   if (view === 'history') return api.send('history.toggle')
   if (!options.forceOpen && store.sidebarOpen && store.view === view) {
     store.sidebarOpen = false
@@ -147,10 +156,11 @@ export function checkTranscription(): boolean {
   const state = store.transcribe
   const selected = state.models.find((m) => m.id === state.selectedModel)
   if (selected?.ready && state.canDecode) return true
-  setView('settings', { forceOpen: true })
+  setView('extensions', { forceOpen: true })
+  extensionSettings.value = 'video'
   toast('info', !selected?.ready
     ? `请先在「转写模型」中下载 ${selected?.label ?? '所需模型'}，也可以选用其他已下载的模型`
-    : state.decoder ? '识别引擎加载失败，请重新安装应用' : '请先在设置中下载或指定 FFmpeg')
+    : state.decoder ? '识别引擎加载失败，请重新安装应用' : '请先在视频理解设置中下载或指定 FFmpeg')
   return false
 }
 
@@ -220,6 +230,8 @@ export async function initStore(): Promise<void> {
     })
     api.on('settings', (payload) => {
       store.settings = payload
+      if (!accessible(store.view)) store.view = 'extensions'
+      if (extensionSettings.value && !enabled(payload, extensionSettings.value)) extensionSettings.value = null
     })
     api.on('decoderProgress', ({ status, received, total }) => {
       Object.assign(decoderInstall, { progress: status, received, total })

@@ -5,7 +5,9 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
-import { basename, join } from 'node:path'
+import { AccelerationManager } from './acceleration'
+import type { Acceleration } from '../../shared/types'
+import { basename, dirname, join } from 'node:path'
 import type {
   TranscriptFormat,
   TranscribeAction,
@@ -104,6 +106,7 @@ interface StoredData {
   version?: number
   selectedModel?: string
   language?: string
+  acceleration?: Acceleration
   jobs?: Job[]
 }
 
@@ -131,7 +134,9 @@ export class TranscribeManager {
 
   private readonly privateSources = new WeakMap<Job, HttpService>()
 
+  private readonly hardware: AccelerationManager
   constructor(private readonly deps: TranscribeDeps) {
+    this.hardware = new AccelerationManager(join(dirname(deps.stateFile), 'asr-runtime'), () => this.scheduleEmit())
     this.restore()
     // 上次运行留下的临时文件没用了。
     void removeDir(this.deps.workRoot)
@@ -200,6 +205,7 @@ export class TranscribeManager {
       }),
       selectedModel: this.selectedModel,
       language: this.language,
+      acceleration: this.hardware.state(),
       canDecode: this.canDecode(),
       decoder: this.deps.decoderLabel()
     }
@@ -319,6 +325,7 @@ export class TranscribeManager {
   private async run(job: Job): Promise<void> {
     const controller = new AbortController()
     this.current = { id: job.id, controller }
+    controller.signal.addEventListener('abort', () => this.releaseRecognizer(), { once: true })
     Object.assign(job, {
       status: 'running',
       percent: null,
@@ -441,6 +448,7 @@ export class TranscribeManager {
       job.detail = null
       job.finishedAt = Date.now()
       this.current = null
+      this.scheduleRelease()
       if (job.removeAfterRun) this.jobs.splice(this.jobs.indexOf(job), 1)
       this.queueSave()
       // 把这条记录的最终状态也推给界面（它可能正被打开着），除非它已经被删掉了。
@@ -451,7 +459,7 @@ export class TranscribeManager {
 
   private requireModel(id: TranscribeModelId): void {
     if (!this.deps.store.status(id).ready) {
-      throw new Error(`请先到「设置 → 转写模型」下载 ${specOf(id)?.label ?? id}`)
+      throw new Error(`请先到「拓展 → 视频理解 → 设置 → 转写模型」下载 ${specOf(id)?.label ?? id}`)
     }
   }
 
@@ -504,7 +512,7 @@ export class TranscribeManager {
       throw new Error('该模型有进行中或排队的转写任务，请完成或取消任务后再删除')
     }
     this.requireModel(id)
-    if (this.recognizer?.model === id) this.recognizer = null
+    if (this.recognizer?.model === id) this.releaseRecognizer()
     try {
       this.deps.store.remove(id)
       this.modelErrors.delete(id)
@@ -520,12 +528,12 @@ export class TranscribeManager {
   /** 取模型的识别器。同一个模型的识别器留在内存里重复用，换模型或长时间不用时重新加载。 */
   private async getRecognizer(id: TranscribeModelId): Promise<Recognizer> {
     if (this.idleTimer) clearTimeout(this.idleTimer)
-    this.idleTimer = setTimeout(() => {
-      this.recognizer = null
-    }, IDLE_RELEASE_MS)
     if (this.recognizer?.model === id && this.recognizer.language === this.language) return this.recognizer
-    this.recognizer = null
-    const created = await createRecognizer(id, this.deps.store.dir(id), this.language)
+    this.releaseRecognizer()
+    const folder = this.deps.store.dir(id)
+    const language = this.language
+    const created = await this.hardware.create(id, folder, language, () => createRecognizer(id, folder, language))
+    if (this.closed) { created.dispose?.(); throw new TranscribeAbortError() }
     this.recognizer = created
     return created
   }
@@ -585,6 +593,30 @@ export class TranscribeManager {
     this.scheduleEmit()
   }
 
+  private releaseRecognizer(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.recognizer?.dispose?.()
+    this.recognizer = null
+  }
+
+  private scheduleRelease(): void {
+    if (this.closed || !this.recognizer) return
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = setTimeout(() => { if (!this.current) this.releaseRecognizer() }, IDLE_RELEASE_MS)
+  }
+
+  async acceleration(mode: Acceleration, install: boolean): Promise<void> {
+    if (this.current || this.hardware.state().installing) throw Error('请等当前任务结束后再切换')
+    if (install) {
+      if (mode === 'auto' || mode === 'cpu') throw Error('请选择硬件后端')
+      await this.hardware.install(mode)
+      if (this.current) return
+    }
+    this.hardware.select(mode)
+    this.releaseRecognizer()
+    this.queueSave()
+  }
+
   selectLanguage(language: string): void {
     if (!LANGUAGES.includes(language as TranscribeLanguage)) return
     this.language = language as TranscribeLanguage
@@ -603,6 +635,8 @@ export class TranscribeManager {
   /** 退出前：停掉正在进行的转写，把结果立刻写盘。 */
   shutdown(): void {
     this.closed = true
+    this.hardware.close()
+    this.releaseRecognizer()
     this.current?.controller.abort()
     for (const download of this.downloads.values()) download.abort()
     if (this.saveTimer) {
@@ -620,6 +654,8 @@ export class TranscribeManager {
       const data = JSON.parse(readFileSync(this.deps.stateFile, 'utf8')) as StoredData
       const picked = specOf(data.selectedModel ?? '')?.id
       if (picked) this.selectedModel = picked
+      if (data.acceleration && (data.acceleration === 'cpu' || this.hardware.state().devices.some(d => d === data.acceleration)))
+        this.hardware.select(data.acceleration)
       if (LANGUAGES.includes(data.language as TranscribeLanguage))
         this.language = data.language as TranscribeLanguage
       for (const raw of Array.isArray(data.jobs) ? data.jobs : []) {
@@ -679,6 +715,7 @@ export class TranscribeManager {
       version: 1,
       selectedModel: this.selectedModel,
       language: this.language,
+      acceleration: this.hardware.mode,
       jobs: this.jobs.filter((job) => !this.privateSources.has(job))
     }
     const tmp = `${this.deps.stateFile}.tmp`

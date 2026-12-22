@@ -467,6 +467,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         browser.send('show-view','ai')
         const afterDelete=process.env.VD_AI_REOPEN==='2'
         await waitFor(async()=>await entries()===(afterDelete?2:3),5000,'重启后显示已保存的条目')
+        assert(settings.enabled('video') === afterDelete, '原生拓展开关跨重启保存')
+        if (!afterDelete) await ui("window.api.invoke('extensions.set','video',true)")
         assert((await state()).historyAllowed === !afterDelete, '浏览记录授权和撤销跨重启保存')
         assert((await state()).extensionsAllowed === !afterDelete, '模型授权和撤销跨重启保存')
         if (!afterDelete) {
@@ -515,6 +517,33 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
           headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(args)})
         const tab=browser.activeTab!.id
         const tiny = {id:'whisper-tiny'}
+        const entry = 'extension_video'
+        const catalogNames = async (): Promise<string[]> => {
+          const res = await fetch(ai.url+'/api/v1/tools?compact=1',{headers:{Authorization:'Bearer '+secret}})
+          return (await res.json() as {name:string}[]).map(t => t.name)
+        }
+        await click('.activity-bar .entry:nth-child(2)[aria-label="拓展"]')
+        await waitFor(() => has('.extension-settings'),3000,'拓展列表')
+        await click('.extension-settings')
+        await waitFor(() => has('.settings-view .path'),3000,'视频理解设置')
+        assert(await ui("document.querySelectorAll('[data-model]').length === 6"),'内置六款模型')
+        await click('.settings-view .view-header .text-btn')
+        await click('[data-extension="video"] [role=switch]')
+        await waitFor(async () => !settings.enabled('video') && !(await has('.activity-bar .fa-photo-film')),3000,'注销视频面板')
+        assert(await ui("document.querySelectorAll('.activity-bar .entry[aria-label]').length >= 3 && !document.querySelector('.activity-bar .fa-download,.activity-bar .fa-closed-captioning,.status-bar .fa-photo-film')"),'三个面板和底栏均注销')
+        const names = await catalogNames()
+        assert(names.includes(entry) && !names.some(n => /^(video_|download_|model_|transcript_|task_|cache_clear)/.test(n)),'仅保留主入口')
+        assert((await request(entry,{})).ok && !(await request(entry,{action:'enable'})).ok,'未授权只读拓展入口')
+        assert(!(await request('model_status',tiny)).ok,'缓存的工具调用必须被拒绝')
+        assert(await ui("window.api.invoke('videos.list').then(()=>false,()=>true)"),'拒绝旧面板 IPC')
+        await click('.activity-bar .entry[aria-label="AI 控制"]')
+        await waitFor(() => has('.extensions-toggle'),3000,'AI 授权页')
+        await click('.extensions-toggle')
+        await waitFor(async () => (await state()).extensionsAllowed,3000,'授权开启拓展')
+        assert((await request(entry,{action:'enable'})).ok && (await catalogNames()).includes('video_list'),'授权后恢复工具')
+        await waitFor(() => has('.activity-bar .fa-photo-film'),3000,'恢复侧栏')
+        await click('.extensions-toggle')
+        await waitFor(async () => !(await state()).extensionsAllowed,3000,'撤销开启权限')
         assert((await request('model_status',tiny)).ok && !(await request('model_download',tiny)).ok,'默认仅可查看模型')
         await click('.extensions-toggle')
         await waitFor(async () => (await state()).extensionsAllowed,3000,'模型授权')
@@ -892,6 +921,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         await click('.extensions-toggle')
         await waitFor(async () => (await state()).extensionsAllowed,3000,'离线模型授权')
         assert(!(await state()).url, '授权不启动服务')
+        await ui("window.api.invoke('extensions.set','video',false)")
         return '普通页、无痕隔离、多域名、任意域名、单次与完全授权、撤权、停用均正常'
       }finally{await ui("window.api.invoke('ai.change','stop')")}
     },390000)
@@ -1004,7 +1034,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     return `封面 ${Math.round(thumbs.sample.thumb!.length / 1024)}KB，截图 ${Math.round(thumbs.flower.thumb!.length / 1024)}KB；${await describeThumbs()}`
   })
 
-  await step('侧边栏：活动栏五个页面、地址栏浏览记录、收起与展开', async () => {
+  await step('侧边栏：活动栏六个页面、地址栏浏览记录、收起与展开', async () => {
     const button = '.activity-bar .entry'
     const expanded = viewWidth()
     await click(`${button}:first-child[aria-label="AI 控制"]`)
@@ -1027,11 +1057,18 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     await waitFor(() => has('.history-view .close-history'), 5000, '浏览记录页面')
     assert(await has('.settings-view') && await has('.browser .history-view'), '内部历史页不改变设置侧栏')
     await click('.close-history')
+    assert(!(await has('.settings-view .path, .settings-view [data-model]')), '全局设置不包含视频选项')
+    await click('.activity-bar .entry[aria-label="拓展"]')
+    await waitFor(() => has('.extension-settings'),3000,'拓展列表')
+    await click('.extension-settings')
     await waitFor(async () => (await has('.settings-view h2')) && (await has('.settings-view .path')), 5000, '设置页面')
-    assert((await text('.settings-view h2')) === '设置', '设置页标题')
+    assert((await text('.settings-view h2')) === '视频理解', '设置页标题')
     assert((await text('.settings-view .path')).includes('downloads'), '设置页应显示下载目录')
     assert(await ui("document.querySelectorAll('.settings-view [data-model]').length === 6"), '设置中应列出六个模型')
     await screenshot('04-settings.png')
+    await click('.settings-view .view-header .text-btn')
+    await waitFor(() => has('.extensions-view'), 3000, '返回拓展页')
+    await screenshot('04-extensions.png')
 
     await click(`${button}[aria-label="当前页面视频"]`)
     await waitFor(() => has('.videos-view .card'), 5000, '视频页面')
@@ -1647,7 +1684,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
           await ui("window.api.invoke('ai.change','stop')")
         }
       } else {
-        browser.send('show-view', 'settings')
+        browser.send('show-view', 'extensions')
+        await waitFor(() => has('.extension-settings'),3000,'拓展页')
+        await click('.extension-settings')
         const row = '[data-model="whisper-tiny"] '
         await waitFor(() => has(row + '.fa-download'), 5000, '设置页下载按钮')
         assert(!/ffmpeg/i.test(await text('.settings-view .group')), '空模型目录只提示下载模型')
@@ -2374,7 +2413,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
 
   if (process.env.VD_SMOKE_MODELS === join(outDir, 'disposable-models')) {
     await step('转写：设置页取消及确认删除模型', async () => {
-      browser.send('show-view', 'settings')
+      browser.send('show-view', 'extensions')
+      await waitFor(() => has('.extension-settings'),3000,'拓展页')
+      await click('.extension-settings')
       await waitFor(() => has('.settings-view .delete-model'), 5000, '可删除的模型')
       assert(!(await has('.settings-view .setup')), '已就绪不应显示准备框')
       const row = '[data-model="sensevoice"] '

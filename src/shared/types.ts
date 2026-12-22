@@ -7,7 +7,7 @@ export interface Rect {
   height: number
 }
 
-export type SidebarView = 'videos' | 'downloads' | 'transcribe' | 'history' | 'ai' | 'settings'
+export type SidebarView = import('./extensions').PanelId | 'extensions' | 'history' | 'ai' | 'settings'
 
 /* ---------------------------------- 标签页 ---------------------------------- */
 
@@ -212,7 +212,9 @@ export interface TranscribeJob extends TranscribeJobInfo {
   usedTempFile: boolean
 }
 
+export type Acceleration = 'auto' | 'cpu' | 'directml' | 'cuda' | 'coreml'
 export interface TranscribeState {
+  acceleration?: { mode: Acceleration; devices: Acceleration[]; installed: Acceleration[]; installing: boolean; status: string }
   jobs: TranscribeJobInfo[]
   models: TranscribeModelInfo[]
   selectedModel: TranscribeModelId
@@ -233,6 +235,7 @@ export type TranscriptFormat = 'txt' | 'srt'
 export type SearchEngine = 'bing' | 'baidu' | 'google' | 'duckduckgo'
 
 export interface Settings {
+  disabledExtensions: string[]
   downloadDir: string
   /** 同时进行的下载任务数 */
   maxConcurrent: number
@@ -305,6 +308,7 @@ export interface AiState {
 }
 export type AiAction = 'pause' | 'resume' | 'allowHistory' | 'denyHistory' | 'allowExtensions' | 'denyExtensions' | 'start' | 'stop' | 'vault' | 'siteVault' | 'fullVault' | 'resetVault'
 export interface InvokeApi {
+  'learning.request': {args:[name:string,args:Record<string,unknown>];result:any}
   'ai.state': { args: []; result: AiState }
   'ai.change': { args: [action: AiAction, id?: number, value?: number]; result: AiState }
   'ai.accounts': { args: []; result: { id: number; username: string; description: string; wildcard: boolean }[] }
@@ -331,6 +335,7 @@ export interface InvokeApi {
   'downloads.clearFinished': { args: []; result: void }
   'downloads.openFile': { args: [id: number]; result: void }
   'downloads.showInFolder': { args: [id: number]; result: void }
+  'extensions.set': { args: [id: import('./extensions').ExtensionId, enabled: boolean]; result: Settings }
   'settings.update': { args: [patch: Partial<Settings>]; result: Settings }
   'settings.chooseDir': { args: []; result: string | null }
   'settings.chooseFfmpeg': { args: []; result: FfmpegInfo }
@@ -350,6 +355,7 @@ export interface InvokeApi {
   'settings.pauseModel': { args: [id: TranscribeModelId]; result: void }
   'settings.deleteModel': { args: [id: TranscribeModelId]; result: void }
   'transcribe.selectModel': { args: [id: TranscribeModelId]; result: void }
+  'transcribe.acceleration': { args: [mode: Acceleration, install: boolean]; result: void }
   'transcribe.selectLanguage': { args: [language: TranscribeLanguage]; result: void }
   /** 弹出保存对话框并导出；用户取消时返回 null */
   'transcribe.exportFile': { args: [id: string, format: TranscriptFormat]; result: string | null }

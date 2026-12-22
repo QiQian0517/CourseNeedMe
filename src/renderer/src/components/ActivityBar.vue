@@ -2,22 +2,23 @@
 import AiMark from './AiMark.vue'
 import { computed } from 'vue'
 import type { SidebarView } from '@shared/types'
-import { activeDownloads, activeTranscriptions, setSidebarOpen, setView, store } from '../store'
+import { activePanels, activeDownloads, activeTranscriptions, setSidebarOpen, setView, store } from '../store'
 
-const ITEMS: ReadonlyArray<{ id: SidebarView; icon: string; label: string }> = [
+const ITEMS = computed<{ id: SidebarView; icon: string; label: string }[]>(() => [
   { id: 'ai', icon: '', label: 'AI 控制' },
-  { id: 'videos', icon: 'fa-photo-film', label: '当前页面视频' },
-  { id: 'downloads', icon: 'fa-download', label: '下载任务' },
-  { id: 'transcribe', icon: 'fa-closed-captioning', label: '转写' },
+  { id: 'extensions', icon: 'fa-puzzle-piece', label: '拓展' },
+  ...activePanels.value,
   { id: 'settings', icon: 'fa-gear', label: '设置' }
-]
+])
 
 /** 角标：视频数、进行中的下载数、进行中的转写数。 */
 const counts = computed(
   (): Record<SidebarView, number> => ({
+    learning: 0,
     videos: store.videos.items.length,
     downloads: activeDownloads.value.length,
     transcribe: activeTranscriptions.value.length,
+    extensions: 0,
     history: 0,
     ai: 0,
     settings: 0

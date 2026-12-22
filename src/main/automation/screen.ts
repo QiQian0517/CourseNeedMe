@@ -50,12 +50,13 @@ export async function compose(src:string, viewport:Rectangle, regions:(Rectangle
   const multi=regions.length>1, cols=multi?2:1, rows=Math.ceil(regions.length/cols)
   const maxW=Math.max(...regions.map(r=>r.width)),maxH=Math.max(...regions.map(r=>r.height))
   const pad=multi?24:0
+  const leftAxis=options.grid?58:0, topAxis=options.grid?32:0
   const requested=options.scale ?? (options.mode==='native'?img.naturalWidth/viewport.width:
     Math.min(1,(options.mode==='thumbnail'?400:options.width)/(cols*maxW)))
   const scale=Math.min(requested,3200/(cols*maxW),3000/(rows*maxH))
   const w=Math.max(1,Math.round(maxW*scale)), h=Math.max(1,Math.round(maxH*scale))
   const canvas=document.createElement('canvas')
-  const width=canvas.width=w*cols,height=canvas.height=(h+pad)*rows
+  const width=canvas.width=(w+leftAxis)*cols,height=canvas.height=(h+pad+topAxis)*rows
   const ctx=canvas.getContext('2d')!
   ctx.fillStyle='#161c2c'
   ctx.fillRect(0,0,width,height)
@@ -68,23 +69,55 @@ export async function compose(src:string, viewport:Rectangle, regions:(Rectangle
     ctx.fillText(text,x+4,y+13)
   }
   for(const [index,r] of regions.entries()) {
-    const x=index%cols*w,y=Math.floor(index/cols)*(h+pad)+pad
+    const x=index%cols*(w+leftAxis)+leftAxis
+    const y=Math.floor(index/cols)*(h+pad+topAxis)+pad+topAxis
     const dw=Math.max(1,Math.round(r.width*scale)),dh=Math.max(1,Math.round(r.height*scale))
     const sx=img.naturalWidth/viewport.width,sy=img.naturalHeight/viewport.height
     parts.push({source:r,destination:{x,y,width:dw,height:dh},name:r.name})
     ctx.save()
     ctx.translate(x,y)
-    if(multi) tag(0,-21,(index+1)+' '+(r.name||''))
-    ctx.beginPath();ctx.rect(0,0,dw,dh);ctx.clip()
+    if(multi) {
+      ctx.save()
+      ctx.beginPath();ctx.rect(-leftAxis,-pad-topAxis,w+leftAxis,pad);ctx.clip()
+      tag(-leftAxis,-21-topAxis,(index+1)+' '+(r.name||''))
+      ctx.restore()
+    }
     ctx.drawImage(img,r.x*sx,r.y*sy,r.width*sx,r.height*sy,0,0,dw,dh)
     if(options.grid) {
-      ctx.strokeStyle='#4577ff88'
-      for(let i=1;i<10;i++){
-        const u=Math.round(dw*i/10),v=Math.round(dh*i/10)
-        ctx.beginPath();ctx.moveTo(u,0);ctx.lineTo(u,dh);ctx.moveTo(0,v);ctx.lineTo(dw,v);ctx.stroke()
-        tag(u,0,String(u+x));tag(0,v,String(v+y))
+      // Use each underlying pixel once, including at intersections. Difference
+      // blending alone would leave mid-grey backgrounds nearly unchanged.
+      const pixels=ctx.getImageData(x,y,dw,dh)
+      const data=pixels.data
+      const ticks=(size:number,gap:number)=>{
+        const n=Math.min(options.grid===true?10:options.grid,Math.floor(size/gap))
+        return Array.from({length:Math.max(0,n-1)},(_,i)=>Math.round(size*(i+1)/n))
       }
+      const xs=ticks(dw,62),ys=ticks(dh,42)
+      const contrast=(u:number,v:number)=>{
+        const k=4*(v*dw+u)
+        const light=data[k]*.2126+data[k+1]*.7152+data[k+2]*.0722
+        data[k]=data[k+1]=data[k+2]=light>125?12:255
+      }
+      for(const u of xs) for(let v=0;v<dh;v++) contrast(u,v)
+      const columns=new Set(xs)
+      for(const v of ys) for(let u=0;u<dw;u++) if(!columns.has(u)) contrast(u,v)
+      ctx.putImageData(pixels,x,y)
+      const tick=(left:number,top:number,value:number,total:number)=>{
+        ctx.fillStyle='#101629ee'
+        ctx.fillRect(left,top,54,28)
+        ctx.font='bold 11px monospace'
+        ctx.textAlign='center'
+        ctx.fillStyle='#83e5ff'
+        ctx.fillText(+(value*100/total).toFixed(2)+'%',left+27,top+11)
+        ctx.fillStyle='white'
+        ctx.fillText(value+'px',left+27,top+24)
+      }
+      ctx.save()
+      for(const u of xs) tick(u-27,2-topAxis,r.x+Math.floor(u*r.width/dw),viewport.width)
+      for(const v of ys) tick(2-leftAxis,v-14,r.y+Math.floor(v*r.height/dh),viewport.height)
+      ctx.restore()
     }
+    ctx.beginPath();ctx.rect(0,0,dw,dh);ctx.clip()
     for(const el of labels) {
       const b=el.rect
       if(b && el.inViewport) tag((b.x-r.x)*dw/r.width,(b.y-r.y)*dh/r.height,String(el.id))

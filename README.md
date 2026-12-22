@@ -2,7 +2,7 @@
 
 CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面浏览器。连接 Codex 等本机 AI 工具后，你可以让它浏览网页、对比资料、操作表单或阅读课程视频。浏览器还支持视频下载和本地语音转写。
 
-[下载 v2.2.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.2.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v2.3.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.3.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
 
 ## v2 · 让 AI 帮你读网页、看课程、操作浏览器
 
@@ -10,7 +10,9 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 - **看课程**　让 AI 先检索字幕或本地转写，定位相关时间段，再用拼图预览和单帧截图核对课件。可以只转写指定片段。
 - **随时接管**　在右侧手动开启服务，通过本机 HTTP 或 MCP 接入 AI。左侧显示 AI 的操作过程，点击或滚动即可接管。无痕页不向 AI 开放，敏感功能需[单独授权](#ai-control)。
 
-**[v2.2.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.2.0) · AI 按需下载转写模型**　开启「AI 控制 → 其他授权 → 允许 AI 自行下载拓展」后，AI 可以从六款模型中按需下载、暂停、续传和切换。该权限默认关闭，目前仅支持转写模型。
+**[v2.3.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.3.0) · 原生拓展、长期记忆与本地工作流**　AI 可以检索和更新操作经验，监听短暂事件，使用连续路径绘图、画布分析、截图拼图和音视频片段。打开「拓展 → 视频理解 → 设置」可选[转写硬件加速](docs/asr-hardware.md)，默认只使用已安装的后端。
+
+**v2.2.0** 新增 AI 按需下载和切换转写模型，可在「AI 控制 → 其他授权」中开启。
 
 **v2.1.0** 改进了鼠标、键盘和接管体验。AI 可以悬停、拖动、使用组合键，并通过局部截图和页面差异核对操作结果。
 
@@ -18,14 +20,14 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/CourseNeedMe-2.2.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/CourseNeedMe-2.2.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/CourseNeedMe-2.2.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/CourseNeedMe-2.2.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/CourseNeedMe-2.3.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/CourseNeedMe-2.3.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/CourseNeedMe-2.3.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/CourseNeedMe-2.3.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
 **Mac 首次打开被拦截？** 查看 [Mac 安全验证指南（中英文图解）](docs/mac-security.md)，核对安装包并找到「仍要打开」（Open Anyway）。
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.2.0.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.3.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
@@ -81,7 +83,9 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - 暂停期间接口仅允许读取。批量截帧会中止，已经开始的下载和转写可在各自的任务列表中管理。客户端遇到暂停时应每 2 秒轮询 `app_status`。`pauseReason` 为 `manual` 表示手动暂停，`interrupted` 表示用户操作打断。`remainingSeconds` 为剩余秒数。等 `paused=false` 后重新读取当前标签页和页面快照再操作，服务关闭后停止轮询。
 - 开启即允许操作全部普通标签页，包括已登录的网站、新页面、跨站导航、点击、提交表单、下载、转写和截帧。无痕页不开放。服务停止后，已开始的下载或转写可以在对应页面停止。
 - 浏览记录通过地址栏的时钟按钮或 Ctrl+H 打开为独立内部标签页。AI 使用单独的只读临时页，连续查询时复用，调用 `history_open` 并传入最近一页返回的 `id` 可打开原始网址。下一次非历史操作自动关闭临时页，保留手动打开的历史页及右侧栏。内部页不提供网页截图或 DOM 操作。
-- 「AI 控制 → 其他授权 → 允许 AI 自行下载拓展」默认关闭，可在服务关闭时调整，跨重启保留。目前仅支持六款内置转写模型，工具和插件暂未开放。AI 可随时用 `model_list` 和 `model_status` 查询大小和进度。授权后可用 `model_download` 按需下载单款模型，每两秒查询一次状态，就绪后用 `model_select` 切换。支持 `model_pause` 和 `model_resume`，不提供删除接口。撤销授权或停止服务会暂停 AI 发起的下载，保留已下载部分。
+- Dev 新增[图形与空间理解](docs/spatial.md)。AI 可检索、筛选和分页读取可访问的场景对象，按需控制相机，或使用画布手势。该拓展不占用独立侧栏。
+- 在右侧第二项「拓展」管理原生拓展。视频理解默认开启，其设置包含模型、下载和转封装。关闭后只保留 `extension_video` 入口，暂停下载，停止转写与截帧，保留模型和记录。参见[原生拓展接入协议](docs/native-extensions.md)。
+- 「AI 控制 → 其他授权 → 允许 AI 开启和下载拓展」默认关闭，可在服务关闭时调整，跨重启保留。已授权的 AI 可通过 `extension_video` 开启「视频理解」。目前仅支持随应用安装的原生拓展，工具和插件暂未开放。视频理解开启后，AI 可用 `model_list` 和 `model_status` 查询大小和进度。授权后可用 `model_download` 按需下载单款模型，每两秒查询一次状态，就绪后用 `model_select` 切换。支持 `model_pause` 和 `model_resume`，不提供删除接口。撤销授权或停止服务会暂停 AI 发起的下载，保留已下载部分。
 - 「AI 控制 → 其他授权 → 允许 AI 查看浏览记录」默认关闭。无需启动服务即可授权或撤销，关闭服务和重启应用都会保留选择。REST 和 MCP 始终列出 `history_list` 和 `history_open`，未授权调用会明确提示。开启后可按 `query` 搜索标题和网址，按 `offset`、`limit` 分页。只返回普通浏览记录的编号、标题、去除查询参数与片段的网址和访问时间，不提供删除接口。此权限独立于密码箱，不影响普通标签页的前进、后退。
 - 密码箱默认不授权。可在服务关闭时授权或撤销。安全授权可选择当前页仅一次，或记住一个网站和指定账号。完全授权需确认风险，可重复使用所有匹配账号。网站授权和完全授权互相替换，关闭服务或重启后仍有效，直到撤销或关闭密码管理。删除指定账号也会清除对应的网站授权。普通页面沿用浏览器的 Cookie 和 IndexedDB，是否保持登录由网站决定。
 - 可在 AI 控制页或设置中新增密码，多个域名用空格或逗号分隔，精确匹配 HTTPS 网站，默认不含子域名。域名留空并确认后适用任意 HTTPS 网站。目标网页能读取填入的密码，完全授权和任意域名组合可能导致凭据泄露，建议尽量指定域名。
@@ -105,6 +109,8 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - 点击、输入、滚动、键鼠等操作可附 `"observe":{"wait":"visual_stable","diff":true,"queries":["结果"],"screenshot":{"width":640}}` 或 `"expect":{"contains":["完成"],"notContains":["失败"]}`。也可单独用 `page_assert` 检查文字或 `"expect":{"element":{"role":"button","label":"下一页"},"count":1}`。断言失败时检查 `ok` 和 `actionCompleted`。
 - `browser_sequence` 示例为 `{"tab":1,"steps":[{"action":"page_assert","expect":{"contains":["列表"]}},{"action":"browser_scroll","pixels":300},{"action":"page_find","queries":["下一页"]}],"returnSteps":[2]}`。最多 24 步，只在当前普通标签页执行，禁用嵌套、显式密码、密码箱及后台任务。仅最后一步可返回一张图。步骤编号从 0 开始，失败、页面切换或用户接管即中止；先检查 `failedStep`、`completed` 和页面现状，再决定如何继续。
 - `session_stats` 返回服务内工具调用次数、耗时、失败、图片大小、文字量、最近调用和建议。文字 Token 按每四个 ASCII 字符约一个、每个其他字符约一个估算，不含图片和协议，不能用于计费。统计只保留计数、工具名和时间等元数据。
+- Dev 的[自我学习和长期记忆](docs/learning.md)支持独立 Markdown 笔记、版本化工作流、事件监听与瞬时回看。在右侧「学习与记忆」中管理，内容跨重启保留。
+- Dev 的视频理解按「语音转写定位 → 局部拼图 → 高清单帧 → 必要时短音视频」逐级取证，信息足够时停止。参数和示例见[按需截取音视频](docs/media-clips.md)。需要观察网页交互过程时，可使用[网页录制与动态拼图](docs/screen-recording.md)。
 - 先调用 `browser_tabs`、`video_list` 和 `transcript_list`。视频转写使用媒体 ID，播放器操作使用从 0 开始的 index。选择 `video_frames` 时传入 tab、index、start、end（秒）和 count（1 到 100）。用 `task_status` 等待完成，`task_result` 默认返回编号拼图。只在需要放大时指定 `sheet: false` 和图上编号 `offset`。每次保留一组，最多 64 MiB，关闭服务后清空。
 - `video_list` 给顶层和内嵌播放器统一编号。`embedded: true` 表示 iframe 中的播放器。使用 `video_frame` 或 `video_frames` 只取播放器画面，保持普通标签页在前台，拼图完成后尝试恢复位置。跨源画布不可读时只截播放器可见部分，遮挡或未加载时可能取不到。登录表单、DRM 与直播不支持截帧。场景模式可能遗漏短暂变化。
 - AI 操作期间，普通网页的悬停跟随 AI 指针。移动本机鼠标不会抢走网页悬停，首次点击或滚动即可暂停并接管。右侧控制栏仍可使用。登录页禁用原生坐标操作。
@@ -243,7 +249,7 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - **判断「有没有人在说话」只靠音量**：背景噪声和人声差不多响的录音，静音段可能不会被跳过；说得很轻的段落会尽量保留，但极端情况下可能漏掉。
 - **字幕的时间是估算的**：一段话按字的多少分摊时长，不是逐字对齐。
 - **直播流不能转写**，只处理能完整读取的视频。
-- 使用旧版数据目录 videodownloader，保留已有设置和转写记录。
+- 正式版保留 videodownloader 数据目录。开发版使用独立的 CourseNeedMe-dev 目录，登录和模型不会与正式版共用。
 
 ## 第三方组件与许可
 

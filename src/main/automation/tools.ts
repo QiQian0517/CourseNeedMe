@@ -1,3 +1,6 @@
+import { extensions, entryName } from '../../shared/extensions'
+import { learningTools } from './workflows/catalog'
+import { spatialTools } from './spatialTools'
 import { z } from 'zod'
 const model = { id: z.enum(['sensevoice', 'whisper-tiny', 'whisper-base', 'whisper-small', 'whisper-medium', 'whisper-large-v3']) }
 const tab = { tab: z.number().int().positive() }
@@ -24,10 +27,11 @@ const filters = {
 }
 const crop = z.strictObject({x:axis,y:axis,width:axis,height:axis,unit:point.unit,name:z.string().max(32).optional()})
 const shot = {
+  captureOnly:z.boolean().optional(),
   width, cursor:z.boolean().default(false), region:crop.optional(), regions:z.array(crop).min(1).max(8).optional(),
   centerCursor:z.boolean().optional(), radius:z.number().int().min(16).max(800).default(160),
   snapshot:target.snapshot.optional(),element:target.element.optional(),scale:z.number().min(.1).max(4).optional(),
-  grid:z.boolean().optional(),numbers:z.boolean().optional(),from:z.string().max(60).optional(),
+  grid:z.union([z.boolean(),z.number().int().min(2).max(10)]).optional(),numbers:z.boolean().optional(),from:z.string().max(60).optional(),
   mode:z.enum(['full','thumbnail','native','diff','region','element','cursor','sheet']).optional()
 }
 const until = z.enum(['dom','visual_stable','text','text_gone','element','element_gone','network_idle','changed'])
@@ -45,7 +49,20 @@ const tool = (description: string, shape: z.ZodRawShape = {}) => {
   const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, { target: 'draft-7', io: 'input' })
   return { description, schema, inputSchema }
 }
+const recording = { ...tab,duration:z.number().min(.5).max(300).default(10),
+  maxBytes:z.number().int().min(16384).max(104857600).default(52428800) }
+const recordArea = { ...recording,region:crop.optional(),snapshot:shot.snapshot,element:shot.element,
+  canvasId:z.string().min(1).max(120).optional(),
+  width:z.number().int().min(32).max(3840).multipleOf(2).optional(),
+  height:z.number().int().min(32).max(2160).multipleOf(2).optional() }
+const audioBitrate=z.number().int().min(32).max(320).default(96)
 export const tools: Record<string, ReturnType<typeof tool>> = {
+  ...Object.fromEntries(extensions.map(ext => [entryName(ext.id), tool(
+    ext.name + '拓展入口。' + ext.description + '默认查看状态。关闭时请用户在拓展页开启，已有拓展授权可传 action=enable，成功后刷新工具列表。',
+    {action: z.enum(['status','enable']).default('status')}
+  )])),
+  ...spatialTools(tool),
+  ...learningTools(tool),
   app_status: tool('查看权限和暂停状态。manual 为用户主动暂停，interrupted 为用户操作打断。任一暂停都请等待，每 2 秒轮询本工具，恢复后重新读取标签页和快照'),
   history_open: tool('在普通新标签中打开最近一次 history_list 返回的记录，传入该条 id，需浏览记录授权', {
     id: z.number().int().positive()
@@ -58,15 +75,15 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
     ...tab,traceId:z.string().max(60),durationMs:durationMs.default(800)}),
   session_stats: tool('本次服务的工具计数、耗时、响应文字、图片开销和优化建议，不含请求正文'),
   page_ready: tool('等待 DOM、网络空闲、文字或控件出现/消失、画面稳定或变化。element 用 role、label、within。', {...tab,...ready}),
-  page_locate: tool('按 role、label、within 查找控件，返回候选和可点击的 snapshot、id，不自动猜测。', {...tab,...filters}),
+  page_locate: tool('按 role、label、within 查找控件，返回候选，点击时传 snapshot 和 element=候选的 id，不自动猜测。', {...tab,...filters}),
   page_hit_test: tool('查询坐标对应元素及可点击父控件，返回可用元素编号和快照。',point),
   page_diff: tool('初次调用建立基线；传 from=stateId 比较文字、控件状态和地址。仅当前标签页。',{
     ...tab,from:z.string().max(60).optional(),mode:z.enum(['semantic','text']).default('semantic')}),
   page_assert: tool('验证当前页面文字和控件数量，返回不匹配项。', {...tab,expect}),
   mouse_hover: tool('悬停后仅返回新增和消失的文字以及光标形状。',{...point,...hover}),
   mouse_probe: tool('顺序悬停多个 [x,y]，每次返回文字变化。',{...hover,points:z.array(z.tuple([axis,axis])).min(1).max(24)}),
-  browser_screenshot_region: tool('截取局部，宽高为网页区域尺寸；scale 控制输出倍率，返回 imageId 供原图坐标点击。',{
-    ...point,width:axis,height:axis,scale:z.number().min(.1).max(4).default(1),cursor:shot.cursor,grid:shot.grid,numbers:shot.numbers}),
+  browser_screenshot_region: tool('截取局部，grid=true 或 2–10 显示视口百分比和 CSS 像素反差网格；scale 控制输出倍率，返回 imageId 供原图坐标点击。',{
+    ...point,width:axis,height:axis,scale:z.number().min(.1).max(4).default(1),captureOnly:shot.captureOnly,cursor:shot.cursor,grid:shot.grid,numbers:shot.numbers}),
   browser_sequence: tool('依次执行当前标签页的普通操作。每步 action 加工具参数，支持 expect、observe。先检查全部参数，失败或打断即停，禁止嵌套、密码及后台任务。',{
     ...tab,steps:z.array(step).min(1).max(24),stopOnError:z.literal(true).default(true),
     returnSteps:z.array(z.number().int().min(0).max(23)).max(24).optional()}),
@@ -119,8 +136,14 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
   mouse_click: tool('单击、双击或长按。button 指定左、中、右键。' + coords, {
     ...point, button, count: z.number().int().min(1).max(2).default(1), holdMs: durationMs.default(40)
   }),
-  mouse_drag: tool('按住从 x,y 连续拖到 toX,toY 后释放。' + coords, {
-    ...point, button,record:z.boolean().optional(), toX: axis, toY: axis, durationMs: durationMs.default(450)
+  mouse_path: tool('连续画一笔，mode=move 只悬停。points 为 [x,y] 数组。polyline 折线，smooth 平滑穿点，quadratic 起点后每组控制点和终点，cubic 每组两控制点和终点，arc 起点、经过点、终点。closed 闭合。verify 检查画面变化。'+coords,{
+    ...tab,unit:point.unit,button,points:z.array(z.tuple([axis,axis])).min(2).max(128),
+    mode:z.enum(['draw','move']).default('draw'),curve:z.enum(['polyline','smooth','quadratic','cubic','arc']).default('polyline'),
+    durationMs:z.number().int().min(0).max(10000).default(800),closed:z.boolean().default(false),
+    record:z.boolean().optional(),verify:z.boolean().optional()
+  }),
+  mouse_drag: tool('按住从 x,y 连续拖到 toX,toY 后释放。verify=true 检查路径附近像素变化。' + coords, {
+    ...point, button,verify:z.boolean().optional(),record:z.boolean().optional(), toX: axis, toY: axis, durationMs: durationMs.default(450)
   }),
   mouse_wheel: tool('在指定位置滚动，deltaX 正值向右，deltaY 正值向下，单位为 CSS 像素。' + coords, {
     ...point, deltaX: z.number().int().min(-10000).max(10000).default(0),
@@ -130,7 +153,7 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
     '以当前视口左上角为原点。默认 px 为 CSS 像素，unit=percent 时 x、y 为 0–100 的百分数，50,50 为中心。不能点击嵌入框架、文件和登录控件',
     { ...tab, imageId:z.string().max(60).optional(), x: z.number().nonnegative(), y: z.number().nonnegative(), unit: z.enum(['px', 'percent']).default('px') }
   ),
-  browser_type: tool('填写指定输入框。优先使用密码箱，显式密码需设 password=true 并由用户本机确认', {
+  browser_type: tool('填写指定输入框。数字框支持数值校验和回读。优先使用密码箱，显式密码需设 password=true 并由用户本机确认', {
     ...target,
     text: z.string().max(4096),
     password: z.boolean().default(false)
@@ -152,7 +175,13 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
     key: z.enum(['Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '])
   }),
   browser_scroll: tool('上下滚动页面。滚动内部列表时同时传 snapshot 和 scroller（快照 scrollers 中的 id），之后重新取快照', { ...tab, snapshot: target.snapshot.optional(), scroller: z.number().int().min(0).max(39).optional(), pixels: z.number().int().min(-10000).max(10000) }),
-  browser_screenshot: tool('网页 JPEG。region 局部、regions 拼图、snapshot+element 控件、centerCursor 鼠标中心、from 对比 imageId。grid 网格，numbers 编号。返回 imageId 可按图片像素点击。', { ...tab, ...shot }),
+  image_sheet: tool('多图不确定看哪张时优先拼图。按顺序传 2–16 个截图 imageId，可跨普通标签页。返回从 1 编号的总览，勿直接用拼图坐标点击。最近 32 张截图共限 48 MiB，整页跳转、关页或停服清理。',{
+    imageIds:z.array(z.string().uuid()).min(2).max(16),tileWidth:z.number().int().min(120).max(480).default(280)
+  }),
+  image_get: tool('用 sheetId 和 index（从 1 开始）或直接用 imageId 取缓存原图。region 相对缓存图像素或百分比，裁剪结果不能直接用于点击。',{
+    sheetId:z.string().uuid().optional(),index:z.number().int().min(1).max(16).optional(),imageId:z.string().uuid().optional(),region:crop.optional()
+  }),
+  browser_screenshot: tool('网页 JPEG。captureOnly=true 仅缓存供 image_sheet 拼图。region 局部、regions 拼图、snapshot+element 控件、centerCursor 鼠标中心、from 对比 imageId。grid=true 或 2–10 自适应反差网格，刻度为网页视口百分比和 CSS 像素，按刻度点击勿带 imageId，numbers 编号。返回 imageId 可按图片像素点击。', { ...tab, ...shot }),
   video_list: tool('列出主页面和内嵌播放器 index 和可下载或转写的媒体 id', tab),
   video_play: tool('开始播放', video),
   video_pause: tool('暂停播放', video),
@@ -180,6 +209,36 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
   ),
   task_cancel: tool('停止截帧', job),
   cache_clear: tool('清理当前截帧任务及图片', tab),
+  screen_record:tool('异步录制普通标签页可见视口，WebM。可选 region(px/percent)、snapshot+element 跟踪控件或 canvasId 跟踪画布。声音来自整张标签页。duration 秒，码率 kbps，fps 为目标值。可继续同页操作，切页或接管会中断。',{
+    ...recordArea,audio:z.boolean().default(true),audioBitrate,fps:z.number().int().min(1).max(60).default(15),
+    bitrate:z.number().int().min(80).max(20000).default(1600)
+  }),
+  screen_audio:tool('仅录当前普通标签页声音（WebM Opus），无麦克风和桌面音频。duration 秒，audioBitrate kbps。',{...recording,audioBitrate}),
+  screen_frames:tool('异步定时截帧。默认整个视口，或 region(px/percent)、snapshot+element、canvasId。duration、interval 均按秒，最多 100 帧。录制时可在同页操作，结束用 record_result 先看拼图。',{
+    ...recordArea,interval:z.number().min(.1).max(300).default(.5)
+  }),
+  record_status:tool('查询网页录制进度、帧数和大小。',job),
+  record_stop:tool('提前结束录制，等待 record_status 返回 ready。',job),
+  record_result:tool('录像或录音返回临时文件和需 Bearer 的地址。截帧默认返回带时间戳拼图，offset 从 0 开始，按图上 index（从 1 开始）取原帧。',{
+    ...job,index:z.number().int().min(1).max(100).optional(),offset:z.number().int().min(0).max(99).default(0),
+    limit:z.number().int().min(1).max(16).default(16),tileWidth:z.number().int().min(120).max(480).default(280)
+  }),
+  record_clear:tool('删除本标签录制任务及临时文件。省略 id 则全部清除。',{...tab,id:z.string().uuid().optional()}),
+  video_clip: tool('最后手段。仅转写、拼图和高清单帧仍不足时，截取带声音的 MP4。start/end 为秒，width/height 为偶数，指定两者等比补边。fps 为帧率，bitrate/audioBitrate 为视频和音频 kbps。clip_status 查进度。',{
+    ...tab,video_id:z.string().min(1).max(200),start:time.default(0),end:time,format:z.literal('mp4').default('mp4'),
+    audio:z.boolean().default(true),audioBitrate:z.number().int().min(32).max(320).default(96),
+    width:z.number().int().min(96).max(3840).multipleOf(2).optional(),height:z.number().int().min(96).max(2160).multipleOf(2).optional(),
+    fps:z.number().int().min(1).max(60).default(15),bitrate:z.number().int().min(80).max(20000).default(1600),
+    maxBytes:z.number().int().min(16384).max(209715200).default(52428800)
+  }),
+  audio_clip: tool('最后手段。仅需辨别原声、音乐或语气等，转写和图像不足时截取音频。时间为秒，bitrate 为 kbps。WAV 固定 16kHz 单声道，勿传 bitrate。',{
+    ...tab,video_id:z.string().min(1).max(200),start:time.default(0),end:time,
+    format:z.enum(['mp3','m4a','wav']).default('mp3'),bitrate:z.number().int().min(32).max(320).default(128),
+    maxBytes:z.number().int().min(16384).max(209715200).default(52428800)
+  }),
+  clip_status:tool('查询音视频片段。完成时返回本地临时路径和需本次 Bearer 的下载地址，勿转发令牌。',job),
+  clip_cancel:tool('取消本次会话的片段任务。',job),
+  clip_clear:tool('清理当前标签的临时片段。可指定任务 id。',{...tab,id:job.id.optional()}),
   video_download: tool('下载已发现的视频到默认目录', { ...tab, video_id: z.string().max(200) }),
   download_control: tool('暂停、继续或取消本次会话发起的下载', {
     ...tab,
@@ -223,7 +282,7 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
   )
 }
 export const actions = new Set(['browser_click','browser_click_point','browser_type','browser_scroll','browser_key',
-  'mouse_move','mouse_down','mouse_up','mouse_click','mouse_drag','mouse_wheel','keyboard_press','keyboard_down','keyboard_up'])
+  'mouse_move','mouse_down','mouse_up','mouse_click','mouse_path','mouse_drag','mouse_wheel','keyboard_press','keyboard_down','keyboard_up'])
 export const navigation = new Set(['browser_open','browser_switch','browser_back','browser_forward','browser_refresh','browser_viewport'])
 for (const name of [...actions,...navigation]) {
   const item = tools[name]
@@ -237,6 +296,16 @@ export class InvalidInput extends Error {
 }
 export function parseTool(name:string, input:unknown): Record<string,any> {
   if (!Object.hasOwn(tools,name)) throw Error('工具不可用')
+  if(input && typeof input==='object' && !Array.isArray(input)){
+    const alias=name==='page_locate'?['query','label']:['browser_click','browser_type','browser_key'].includes(name)?['id','element']:null
+    if(alias && Object.hasOwn(input,alias[0])){
+      const args={...input} as Record<string,unknown>
+      if(Object.hasOwn(args,alias[1]) && args[alias[1]]!==args[alias[0]])throw new InvalidInput([],[],alias)
+      args[alias[1]]=args[alias[0]]
+      delete args[alias[0]]
+      input=args
+    }
+  }
   const result = tools[name].schema.safeParse(input ?? {})
   if (!result.success) {
     const err = new InvalidInput()
@@ -251,6 +320,19 @@ export function parseTool(name:string, input:unknown): Record<string,any> {
     throw err
   }
   const a = result.data as Record<string,any>
+  if(name==='screen_record'||name==='screen_frames'){
+    if((a.element!==undefined)!==(a.snapshot!==undefined)||[a.region,a.element,a.canvasId].filter(v=>v!==undefined).length>1)
+      throw new InvalidInput([],[],['region','snapshot','element','canvasId'])
+    if(name==='screen_frames'&&a.duration/a.interval>100)throw new InvalidInput([],['interval'])
+  }
+  if(name==='image_get' && (a.imageId ? a.sheetId || a.index : !a.sheetId || !a.index))throw new InvalidInput([],[],['imageId','sheetId','index'])
+  if(name==='audio_clip' && a.format==='wav' && Object.hasOwn(input as object,'bitrate'))throw new InvalidInput([],[],['bitrate'])
+  if (name==='canvas_gesture') {
+    if (['pan','rotate','drag'].includes(a.action)&&(a.toX===undefined||a.toY===undefined))
+      throw new InvalidInput(['toX','toY'])
+    if (['wheel','zoom'].includes(a.action)&&!a.deltaY) throw new InvalidInput(['deltaY'])
+  }
+  if (name==='scene_measure' && a.source==='viewer' && !a.expectedRevision) throw new InvalidInput(['expectedRevision'])
   if (a.expect && !a.expect.contains && !a.expect.notContains && !a.expect.element)
     throw new InvalidInput([],[],['expect'])
   if (a.expect?.count!==undefined && !a.expect.element) throw new InvalidInput(['expect.element'])
@@ -272,11 +354,22 @@ export function parseTool(name:string, input:unknown): Record<string,any> {
   }
   if (name==='page_find' && !a.query && !a.queries) throw new InvalidInput(['query'])
   if (name==='page_find' && a.controls && !a.queries) a.queries=[a.query]
+  if((name==='video_clip'||name==='audio_clip')&&(a.end-a.start<0.25||a.end-a.start>600))
+    throw new InvalidInput([],[],['end'])
+  if(name==='mouse_path'){
+    const n=a.points.length
+    if((a.curve==='arc'&&n!==3)||(a.curve==='quadratic'&&(n-1)%2)||(a.curve==='cubic'&&(n-1)%3))
+      throw new InvalidInput([],[],['points'])
+  }
   if (name==='mouse_wheel' && !a.deltaX && !a.deltaY)throw new InvalidInput([],[],['deltaX','deltaY'])
   if(a.imageId && a.unit==='percent')throw new InvalidInput([],[],['unit'])
   return a
 }
 export function failure(error:unknown) {
+  if(error instanceof Error&&error.message==='WORKFLOW_BUSY')return {code:'WORKFLOW_BUSY',error:'工作流正在控制此页',suggestion:'workflow_status'}
+  if(error instanceof Error&&error.message==='版本冲突，请刷新后再试')return {code:'REVISION_CONFLICT',error:error.message,suggestion:'重读最新版本后合并修改'}
+  if (error instanceof Error && /^(INVALID_ARGUMENT|UNSUPPORTED|STALE_SCENE|STALE_CAMERA|OCCLUDED|DIRECT_UNAVAILABLE|BUDGET_EXCEEDED|AMBIGUOUS_TARGET|EXTENSION_DISABLED|CONFLICT|UNIT_UNKNOWN)$/.test(error.message))
+    return {code:error.message,error:'请核对画布、对象和当前版本',suggestion:'canvas_list / canvas_inspect'}
   if (error instanceof InvalidInput) return {error:error.message, code:'INVALID_ARGUMENT',
     missing:error.missing,unknown:error.unknown,invalid:error.invalid,suggestion:'检查工具 inputSchema，删除多余字段并补齐必填项'}
   const msg = error instanceof Error && /^[\u4e00-\u9fff，。 ]+$/.test(error.message)

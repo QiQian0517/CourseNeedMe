@@ -1,0 +1,36 @@
+name: Learning extension checks
+on:
+  workflow_dispatch:
+  push:
+    branches: ['test/learning-*']
+permissions:
+  contents: read
+jobs:
+  workflow:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Prepare virtual display and tab audio
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb pulseaudio libgtk-3-0t64 libnss3 libgbm1 libasound2t64
+          pulseaudio --start --exit-idle-time=-1
+      - name: Native desktop checks
+        if: runner.os != 'Linux'
+        run: npm run test:learning
+      - name: Linux desktop checks
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:learning

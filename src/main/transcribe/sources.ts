@@ -20,6 +20,8 @@ export type DecoderFormat = 'mpegts' | 'mp4' | 'aac' | null
 
 /** 一个转写来源：网页上的视频，或本地文件。 */
 export interface SourceInput {
+  clipTrack?: 'audio'|'video'
+  clipPlan?: StreamPlan
   range?: SpeechRange
   /** 视频在清单里的类型；local 表示本地文件 */
   kind: VideoKind | 'local'
@@ -200,19 +202,26 @@ function contentLength(headers: Headers): number {
   return NaN
 }
 
-async function streamSource(input: SourceInput, http: HttpService): Promise<ByteSource> {
+export async function mediaPlan(input: SourceInput, http: HttpService): Promise<StreamPlan> {
   const referer = input.pageUrl || null
   let plan: StreamPlan
   if (input.kind === 'hls') {
     // 转写只需要声音：多码率的流取码率最低的那一档，下载量最小。
     const probe = await probeHls(input.url, http, referer)
-    const lowest = probe.master && probe.variants.length > 1 ? probe.variants[probe.variants.length - 1] : null
+    const lowest = input.clipTrack !== 'video' && probe.master && probe.variants.length > 1 ? probe.variants[probe.variants.length - 1] : null
     plan = await buildHlsPlan(input.url, http, referer, lowest?.id ?? null)
   } else {
     plan = planDash(await fetchManifest(input.url, http, referer), null)
   }
-  // 音视频分开的流只读音轨；合在一起的只能整份读。
-  const track = plan.tracks.find((item) => item.role === 'audio') ?? plan.tracks[0]
+  // 片段导出需要复用同一个清单，避免音轨和画面分别重新选择变体。
+  return plan
+}
+
+async function streamSource(input: SourceInput, http: HttpService): Promise<ByteSource> {
+  const referer = input.pageUrl || null
+  const plan = input.clipPlan ?? await mediaPlan(input,http)
+  const track = plan.tracks.find((item) => item.role === (input.clipTrack ?? 'audio')) ?? plan.tracks[0]
+  if (input.clipTrack==='video' && track?.role!=='video') throw Error('未找到视频轨')
   if (!track) throw new HttpError('这个视频里找不到可以读取的音轨', 'ERR_NO_TRACKS')
   const range = input.range
   let startAt = 0

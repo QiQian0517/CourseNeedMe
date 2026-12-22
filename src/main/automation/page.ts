@@ -67,7 +67,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     }
   }
   const roots: (Document | ShadowRoot)[] = [document]
-  if (['page_snapshot', 'page_tables', 'page_hit_test', 'inspect', 'stamp', 'keyboard_target', 'safe_view', 'browser_screenshot', 'browser_click', 'browser_click_point', 'browser_scroll', 'frame_rect'].includes(name)) {
+  if (name==='spatial_surface'||['page_snapshot', 'page_tables', 'page_hit_test', 'inspect', 'stamp', 'keyboard_target', 'safe_view', 'browser_screenshot', 'browser_click', 'browser_click_point', 'browser_scroll', 'frame_rect'].includes(name)) {
     for (const root of roots) {
       for (const host of root.querySelectorAll('*')) if (host.shadowRoot) roots.push(host.shadowRoot)
     }
@@ -118,6 +118,44 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     const r = clipped(el)
     return r.width && r.height ? r : null
   }
+  const hitTarget = (x:number,y:number) => {
+    let el = document.elementFromPoint(x,y)
+    for(let i=0;el?.shadowRoot && i<12;i++){
+      const child = el.shadowRoot.elementFromPoint(x,y)
+      if (!child || child===el) break
+      el=child
+    }
+    return el
+  }
+  if(name==='spatial_surface'){
+    if(secretPage())throw Error('登录页面已保护')
+    const ids:WeakMap<Element,string>=state.surfaceIds??=new WeakMap()
+    const surfaces=roots.flatMap(root=>Array.from(root.querySelectorAll<HTMLElement>('canvas,svg')))
+    const describe=(el:HTMLElement,index:number)=>{
+      if(!ids.has(el))ids.set(el,Array.from(crypto.getRandomValues(new Uint32Array(3)),n=>n.toString(36)).join(''))
+      const r=el.getBoundingClientRect()
+      return {canvasId:ids.get(el),index,epoch:performance.timeOrigin,kind:el.localName,label:text(el),
+       rect:{x:r.x,y:r.y,width:r.width,height:r.height},clip:clipped(el),
+       width:el instanceof HTMLCanvasElement?el.width:r.width,height:el instanceof HTMLCanvasElement?el.height:r.height}
+    }
+    if(!a.canvasId)return surfaces.map(describe).filter(s=>s.kind==='canvas'||s.rect.width>=64&&s.rect.height>=64)
+      .sort((x,y)=>Number(y.kind==='canvas')-Number(x.kind==='canvas')||y.rect.width*y.rect.height-x.rect.width*x.rect.height).slice(0,100)
+    const index=surfaces.findIndex(el=>ids.get(el)===a.canvasId)
+    if(index<0)return null
+    const el=surfaces[index]
+    if(a.reveal)await reveal(el)
+    if(a.point&&!hit(el,a.point.x,a.point.y))return {blocked:true}
+    if(a.point&&window!==window.top){
+      const node=hitTarget(a.point.x,a.point.y)
+      const link=node?.closest('a')
+      if(!node||node.closest('iframe,embed,object,form,input,textarea,select,label,a[download]')||(link&&!clean((link as HTMLAnchorElement).href)))return {blocked:true}
+    }
+    if(a.hoverText){
+      return {...describe(el,index),hoverText:document.body.innerText.slice(0,180000),
+        cursor:a.point?getComputedStyle(hitTarget(a.point.x,a.point.y)??el).cursor:undefined}
+    }
+    return describe(el,index)
+  }
   if (name === 'safe_view') return !secretPage()
   if (name === 'tabs_find') {
     if (secretPage()) return null
@@ -134,6 +172,20 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       (el) => (el as HTMLIFrameElement).contentWindow === window.frames[a.child]
     ) as HTMLIFrameElement | undefined
     if (!item || !visible(item)) throw Error('内嵌播放器不可见')
+    if(a.spatial){
+      if(a.reveal)await reveal(item)
+      for(let el:HTMLElement|null=item;el;el=parentOf(el)){
+        const style=getComputedStyle(el)
+        if(style.transform!=='none'||style.rotate!=='none'||style.scale!=='none'||style.perspective!=='none')throw Error('UNSUPPORTED')
+      }
+      const r=item.getBoundingClientRect()
+      if(Math.abs(r.width-item.offsetWidth)>1||Math.abs(r.height-item.offsetHeight)>1)throw Error('UNSUPPORTED')
+      if(a.point&&!hit(item,a.point.x,a.point.y))throw Error('OCCLUDED')
+      const style=getComputedStyle(item)
+      const x=r.left+item.clientLeft+parseFloat(style.paddingLeft)
+      const y=r.top+item.clientTop+parseFloat(style.paddingTop)
+      return {x,y,clip:clipped(item)}
+    }
     if (a.control) await reveal(item)
     else {
       item.scrollIntoView({ block: 'center', inline: 'center' })
@@ -190,6 +242,18 @@ export async function pageCommand(origin: string, name: string, a: Record<string
         focused:el===document.activeElement})),
       cursor:a.x===undefined ? undefined : getComputedStyle(document.elementFromPoint(a.x,a.y) || document.body).cursor }
   }
+  if(name==='record_rect'){
+    if(!state.recordTarget || state.recordTarget.id!==a.id){
+      const el=state.snapshot===a.snapshot&&state.courses?.[a.element]
+      if(!el?.isConnected)throw Error('请重新获取快照')
+      state.recordTarget={id:a.id,ref:new WeakRef(el)}
+    }
+    const el=state.recordTarget.ref.deref()
+    if(!el?.isConnected)throw Error('录制目标已移除')
+    const rect=clipped(el)
+    if(!rect.width||!rect.height)throw Error('录制目标不在视口中')
+    return rect
+  }
   if (name === 'element_rect') {
     const el = state.snapshot === a.snapshot && state.courses?.[a.element]
     if (!el?.isConnected) throw Error('请重新获取快照')
@@ -197,15 +261,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     if (!rect.width || !rect.height) throw Error('元素不在视口中')
     return rect
   }
-  const hitTarget = (x:number,y:number) => {
-    let el = document.elementFromPoint(x,y)
-    for(let i=0;el?.shadowRoot && i<12;i++){
-      const child = el.shadowRoot.elementFromPoint(x,y)
-      if (!child || child===el) break
-      el=child
-    }
-    return el
-  }
+
   if (name === 'page_snapshot' || name === 'page_tables' || name === 'page_hit_test') {
     const nodes = controls().filter(
       (el) => !state.vaultProtected || el.matches('button[type=submit],form button:not([type]),input[type=submit]')
@@ -416,9 +472,10 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     const x = coordinate(a.x, innerWidth)
     const y = coordinate(a.y, innerHeight)
     const raw = hitTarget(x,y)
-    const node = raw instanceof SVGElement ? raw.closest<HTMLElement>('button,[role=button],a,div[onclick],span[onclick]') : raw
+    const graphic = a.mouse && raw instanceof SVGElement && !raw.closest('a,foreignObject,form,label')
+    const node = raw instanceof SVGElement && !graphic ? raw.closest<HTMLElement>('button,[role=button],a,div[onclick],span[onclick]') : raw
     if (
-      !(node instanceof HTMLElement) ||
+      !(node instanceof HTMLElement || (graphic && node instanceof SVGElement)) ||
       secretPage() ||
       (a.mouse && node.shadowRoot) ||
       (!(a.mouse && node instanceof HTMLInputElement && node.type === 'range') &&
@@ -427,7 +484,8 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       throw Error('此处不允许坐标点击')
     const link = node.closest('a')
     if (link && !clean(link.href)) throw Error('不支持此链接')
-    if (a.preview) return { x, y, width: 0, height: 0 }
+    if (a.preview) return { x, y, width: 0, height: 0,
+      drawingSurface: !!a.mouse && !node.closest('button,a,[role=button],input,select,textarea,[onclick],[contenteditable=true]') }
     node.dispatchEvent(
       new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window })
     )
@@ -520,6 +578,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       } else {
         if (el instanceof HTMLSelectElement) throw Error('原生下拉框请在 browser_click 中传 option 选项编号')
         if (a.preview) return rect
+        if (el instanceof HTMLInputElement && el.type==='number') el.focus({preventScroll:true})
         el.click()
       }
     } else if (name === 'browser_key') {
@@ -534,7 +593,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       if (
         !(
           el instanceof HTMLTextAreaElement ||
-          (field && ['text', 'search', 'url', 'tel', 'email', 'password'].includes(el.type))
+          (field && ['text', 'search', 'url', 'tel', 'email', 'number', 'password'].includes(el.type))
         ) ||
         el.disabled ||
         el.readOnly ||
@@ -554,9 +613,20 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       if (a.confirmed && !(field && el.type === 'password')) throw Error('输入框已改变')
       const rect = await aim()
       if (a.preview) return { ...rect, privateInput: secretPage() || el.autocomplete.includes('cc-') }
-      el.value = a.text
+      if(field && el.type==='number'){
+        const probe=el.cloneNode(false) as HTMLInputElement
+        probe.value=a.text
+        if((a.text!==''&&!probe.value)||!probe.validity.valid)throw Error('数值格式、范围或步长不符合要求')
+        el.focus({preventScroll:true})
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(el,a.text)
+      }else el.value = a.text
       el.dispatchEvent(new Event('input', { bubbles: true }))
       el.dispatchEvent(new Event('change', { bubbles: true }))
+      if(field&&el.type==='number'){
+        await new Promise(done=>setTimeout(done,50))
+        if(!el.isConnected||el.value!==a.text)throw Error('数值未保留，请重新检查输入框')
+        return {ok:true,verified:true}
+      }
     }
     return { ok: true }
   }

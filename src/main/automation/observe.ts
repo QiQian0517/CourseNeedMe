@@ -12,8 +12,8 @@ export class Memory {
   traces=new Map<string,{stamp:string;points:{x:number;y:number}[]}>()
   shots=new Map<string,Shot>()
   states=new Map<string,State>()
-  put<T>(map:Map<string,T>,value:T) {
-    if(map.size>=6) map.delete(map.keys().next().value!)
+  put<T>(map:Map<string,T>,value:T,limit=6) {
+    if(map.size>=limit) map.delete(map.keys().next().value!)
     const id=randomUUID(); map.set(id,value); return id
   }
 }
@@ -41,7 +41,8 @@ export function diff(before:State,after:State){
 
 export class Observer {
   constructor(private memory:Memory,private wc:WebContents,private shell:WebContents,private read:Read,
-    private capture:Capture, private check:()=>void,private cursor:(width:number,height:number)=>any){}
+    private capture:Capture, private check:()=>void,private cursor:(width:number,height:number)=>any,
+    private save:(id:string,jpeg:string,width:number,height:number)=>void){}
   async state(textOnly=false,point?:Args):Promise<State> {
     return this.read('inspect',{textOnly,x:point?.x,y:point?.y})
   }
@@ -71,7 +72,7 @@ export class Observer {
     const ok=!missing.length&&!unexpected.length&&(count===undefined || (expect.count===undefined ? count>0 : count===expect.count))
     return {ok,missing,unexpected,count}
   }
-  private async pixels(region?:Args) {
+  async pixels(region?:Args) {
     const {image,viewport}=await this.capture()
     return sample(image,region?crop(region,viewport):undefined,viewport)
   }
@@ -112,6 +113,10 @@ export class Observer {
     const shot=this.memory.shots.get(a.imageId)
     if(!shot || shot.stamp!==JSON.stringify(await this.read('stamp',{}))) throw Error('截图已失效，请重新截图')
     if(a.unit==='percent') throw Error('截图坐标请使用像素')
+    if(a.points)return {...a,points:a.points.map(([x,y]:number[])=>{
+      const p=mapPoint(shot,x,y)
+      return [p.x,p.y]
+    })}
     const start=mapPoint(shot,a.x,a.y)
     const end=a.toX===undefined?null:mapPoint(shot,a.toX,a.toY)
     return {...a,...start,...(end?{toX:end.x,toY:end.y}:{})}
@@ -145,8 +150,9 @@ export class Observer {
     this.check()
     if(stamp!==JSON.stringify(await this.read('stamp',{}))) throw Error('截图期间视口变化')
     const {parts,jpeg}=result
-    const imageId=this.memory.put(this.memory.shots,{stamp,sample:bitmap,parts,width:result.width,height:result.height})
-    return {imageId,viewport,parts,image:{width:result.width,height:result.height},jpeg,
+    const imageId=this.memory.put(this.memory.shots,{stamp,sample:bitmap,parts,width:result.width,height:result.height},32)
+    this.save(imageId,jpeg,result.width,result.height)
+    return {imageId,viewport,parts,image:{width:result.width,height:result.height},...(a.captureOnly?{cached:true}:{jpeg}),
       cursor:a.cursor?cursor:undefined,snapshot:snap?.snapshot,changed:a.from?true:undefined}
   }
 }

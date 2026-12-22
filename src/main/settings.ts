@@ -1,3 +1,4 @@
+import { extensions, extensionPanels, enabled, type ExtensionId } from '../shared/extensions'
 import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute } from 'node:path'
@@ -14,6 +15,7 @@ export const DEFAULT_SETTINGS: Settings = {
   passwordManagerEnabled: false,
   sidebarOpen: true,
   sidebarWidth: 400,
+  disabledExtensions: [],
   activeView: 'videos'
 }
 
@@ -25,7 +27,7 @@ const NUMERIC_RANGE: Partial<Record<keyof Settings, [number, number]>> = {
 
 const ENUM_VALUES: Partial<Record<keyof Settings, readonly string[]>> = {
   searchEngine: ['bing', 'baidu', 'google', 'duckduckgo'],
-  activeView: ['videos', 'downloads', 'transcribe', 'history', 'ai', 'settings']
+  activeView: [...extensionPanels.map(p => p.id), 'extensions', 'history', 'ai', 'settings']
 }
 
 export class SettingsStore {
@@ -53,6 +55,10 @@ export class SettingsStore {
     for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
       const fallback = DEFAULT_SETTINGS[key]
       const value = values[key]
+      if (key === 'disabledExtensions') {
+        result.disabledExtensions = extensions.filter(e => Array.isArray(value) && value.includes(e.id)).map(e => e.id)
+        continue
+      }
       if (typeof value !== typeof fallback) continue
       const range = NUMERIC_RANGE[key]
       if (range) {
@@ -70,8 +76,11 @@ export class SettingsStore {
       if (key === 'downloadDir' && !isAbsolute(String(value))) continue
       result[key] = value as never
     }
+    if (extensionPanels.some(p => p.id === result.activeView && !enabled(result, p.owner))) result.activeView = 'extensions'
     return result
   }
+
+  enabled(id: ExtensionId): boolean { return enabled(this.data, id) }
 
   // Keep AI grants outside the general settings.update patch. Only the current
   // catalog is covered; new executable extension types must not inherit this grant.

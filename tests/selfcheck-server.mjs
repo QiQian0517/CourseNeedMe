@@ -266,7 +266,20 @@ if ((await get(`${server.b}/fixtures/asr-hls/master.m3u8`)).status === 200) {
     for (let i = 1; i <= 4; i++) parts.push((await get(`${server.b}/fixtures/asr-dash/${track}/seg${String(i).padStart(3, '0')}.m4s`)).buffer)
     return Buffer.concat(parts)
   }
-  await check('B 转写用 DASH：音轨拼回来 = audio.mp4', sha(await dashTrack('a1')) === sha(await file('audio.mp4')))
+  // The audio fixture is remuxed into timed fMP4 fragments. Compare the encoded
+  // samples in order, since moof and index metadata change during remuxing.
+  const audioPayload = data => {
+    const chunks = []
+    for (let pos = 0; pos < data.length;) {
+      const size = data.readUInt32BE(pos)
+      if (size < 8 || pos + size > data.length) throw Error('无效的音轨分片')
+      if (data.toString('ascii', pos + 4, pos + 8) === 'mdat') chunks.push(data.subarray(pos + 8, pos + size))
+      pos += size
+    }
+    if (!chunks.length) throw Error('缺少音轨数据')
+    return Buffer.concat(chunks)
+  }
+  await check('B 转写用 DASH：重封装后音频样本逐字节一致', sha(audioPayload(await dashTrack('a1'))) === sha(audioPayload(await file('audio.mp4'))))
   await check('B 转写用 DASH：视频轨拼回来 = video.mp4', sha(await dashTrack('v1')) === sha(await file('video.mp4')))
   await check('A 转写测试页', (await get(`${server.a}/fixtures/asr.html`)).status === 200)
   await check('转写用 MP4 的索引在文件末尾（用来测临时文件的退路）', !(await file('lecture.mp4')).subarray(0, 4096).includes(Buffer.from('moov')))

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the standalone, audio-only FFmpeg executable from unmodified LGPL sources.
+# Build the standalone, clip-capable FFmpeg executable from unmodified LGPL sources.
 set -euo pipefail
 dest="$PWD/decoder"
 mkdir -p "$dest"
@@ -18,10 +18,10 @@ fi
 ./configure "${extra[@]}" --disable-autodetect --disable-network --disable-debug \
   --disable-x86asm --disable-everything --disable-ffplay --disable-ffprobe --disable-avdevice \
   --enable-ffmpeg --enable-static --disable-shared --enable-small --enable-protocol=file,pipe \
-  --enable-demuxer=mov,mpegts,matroska,mp3,aac,wav,ogg,flac,avi,flv,asf,mpegps,ac3,eac3,amr,pcm_s16le \
-  --enable-decoder=aac,aac_latm,mp3,mp3float,mp2,ac3,eac3,alac,flac,opus,vorbis,wmav1,wmav2,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw,amrnb,amrwb \
+  --enable-demuxer=rawvideo,mov,mpegts,matroska,mp3,aac,wav,ogg,flac,avi,flv,asf,mpegps,ac3,eac3,amr,pcm_s16le \
+  --enable-decoder=rawvideo,h264,hevc,vp8,vp9,mpeg4,mpeg2video,mjpeg,aac,aac_latm,mp3,mp3float,mp2,ac3,eac3,alac,flac,opus,vorbis,wmav1,wmav2,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw,amrnb,amrwb \
   --enable-parser=aac,aac_latm,mpegaudio,ac3,flac,opus,vorbis,h264,hevc,mpegvideo \
-  --enable-encoder=pcm_s16le --enable-muxer=pcm_s16le --enable-filter=aresample,aformat,anull,atrim \
+  --enable-encoder=mpeg4,aac,pcm_s16le --enable-muxer=mp4,ipod,wav,pcm_s16le --enable-filter=aresample,aformat,anull,atrim,scale,pad,format,fps,trim,null,transpose,hflip,vflip,setsar \
   --disable-gpl --disable-nonfree
 make -j4 "$exe"
 cp "$exe" COPYING.LGPLv2.1 "$dest/"
