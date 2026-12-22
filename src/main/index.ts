@@ -23,6 +23,12 @@ let downloads: DownloadManager | null = null
 let transcribe: TranscribeManager | null = null
 let quitting = false
 
+// CSS hex colors are sRGB. Keep capturePage and compositor frames in the
+// same space on wide-gamut Macs. Respect an explicit Chromium profile.
+if (process.platform === 'darwin' && !app.commandLine.hasSwitch('force-color-profile')) {
+  app.commandLine.appendSwitch('force-color-profile', 'srgb')
+}
+
 // 正式版保留旧数据目录。开发版和测试分别隔离设置、会话、模型与单实例锁。
 app.setPath('userData', process.env.VD_SMOKE_USERDATA ?? join(app.getPath('appData'), app.isPackaged ? 'videodownloader' : 'CourseNeedMe-dev'))
 mkdirSync(app.getPath('userData'), {recursive:true})

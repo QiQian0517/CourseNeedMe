@@ -210,7 +210,7 @@ export class Browser {
   createWindow(): BrowserWindow {
     const icon = app.isPackaged
       ? join(__dirname, '../renderer/icon.png')
-      : join(app.getAppPath(), 'src/renderer/public/icon.png')
+      : join(__dirname, '../../src/renderer/public/icon.png')
     if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(icon)
     const win = new BrowserWindow({
       icon,

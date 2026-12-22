@@ -145,8 +145,17 @@ require('./learning-harness.cjs')(async (ctx) => {
   assert.equal(answer.state, 'completed', JSON.stringify(answer))
   const match = await result(v.runId, { artifact: 'frame', index: answer.outputs.proof.matched })
   assert.equal(match.items[0].frameId, answer.outputs.hit.frameId)
-  const bmp = require('electron').nativeImage.createFromBuffer(Buffer.from(match.jpeg, 'base64')).toBitmap()
-  assert(bmp[1] > 155 && bmp[2] < 55)
+  // Convert the JPEG's embedded color profile before comparing with CSS sRGB.
+  const rgb = await ctx.view(`(async () => {
+    const image = new Image()
+    image.src = 'data:image/jpeg;base64,' + ${JSON.stringify(match.jpeg)}
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    const c = canvas.getContext('2d', {colorSpace:'srgb'})
+    c.drawImage(image, 0, 0)
+    return Array.from(c.getImageData(0, 0, 1, 1).data).slice(0,3)
+  })()`)
+  assert(rgb.every((value, i) => Math.abs(value - [24,180,91][i]) <= 16), JSON.stringify(rgb))
   console.log('same frame and pre/post capture passed', answer.images, answer.stats)
   const change = await start({
     watch: [{ id: 'diff', source: 'change', region, threshold: 0.25 }],

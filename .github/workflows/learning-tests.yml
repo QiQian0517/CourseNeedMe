@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-15, macos-15-intel]
+        os: [windows-latest, ubuntu-24.04, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -31,6 +31,11 @@ jobs:
       - name: Native desktop checks
         if: runner.os != 'Linux'
         run: npm run test:learning
+      - name: Repeat macOS audio and video onset checks
+        if: runner.os == 'macOS'
+        run: |
+          npm run test:workflow:media
+          npm run test:workflow:media
       - name: Linux desktop checks
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:learning
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:learning

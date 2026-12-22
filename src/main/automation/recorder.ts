@@ -40,6 +40,8 @@ async function encode(a:any) {
     const chunks:Blob[]=[]
     rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
     scope.record={canvas,ctx,stream,rec,chunks}
+    // Anchor the clip before MediaRecorder starts, not after the first JPEG and IPC.
+    scope.record.startedAt = Date.now()
     rec.start(250)
   }
   const {canvas,ctx,stream,rec,chunks}=scope.record
@@ -62,6 +64,7 @@ async function encode(a:any) {
     })
     stream.getTracks().forEach((t:MediaStreamTrack)=>t.stop())
   }
+  if(a.init)return {startedAt:scope.record.startedAt}
   if(!chunks.length)return ''
   const blob=new Blob(chunks.splice(0))
   return new Promise<string>((resolve,reject)=>{
@@ -123,6 +126,11 @@ export class Recordings {
     const code='('+encode.toString()+')('+JSON.stringify(args)+')'
     const data=await j.window!.webContents.executeJavaScript(code,true)
     this.alive(j)
+    if(args.init){
+      if(!Number.isFinite(data?.startedAt))throw Error('无法确定录制起点')
+      j.start=data.startedAt
+      return
+    }
     if(!data)return
     const chunk=Buffer.from(data,'base64')
     if(j.bytes+chunk.length>maxBytes)throw Error('录制超出大小限制，请缩短时长或降低码率')
@@ -196,7 +204,6 @@ export class Recordings {
     }else{
       await this.send(j,{init,video:!audio,audio:j.audio,fps:a.fps,width:j.width,height:j.height,
         bitrate:a.bitrate??1600,audioBitrate:a.audioBitrate,jpeg:jpeg?.toString('base64')},a.maxBytes)
-      if(init)j.start=Date.now()
     }
     j.count++
   }

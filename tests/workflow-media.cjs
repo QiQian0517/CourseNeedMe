@@ -53,7 +53,7 @@ require('./learning-harness.cjs')(async (ctx) => {
       assert(Math.abs(audioAt - videoAt) < 220, JSON.stringify({ audioAt, videoAt }))
     }
     console.log(media, { audioAt, videoAt, durationMs: samples.length / 16, triggerMs: r.clip.triggerMs })
-    assert(Math.abs(audioAt - 600) < 200)
+    assert(audioAt >= 0 && Math.abs(audioAt - 600) < 200, JSON.stringify({ media, audioAt, videoAt }))
     assert(Math.abs(samples.length / 16 - 1500) < 160)
     await js("gain.gain.value=0;notice.textContent='';true")
   }

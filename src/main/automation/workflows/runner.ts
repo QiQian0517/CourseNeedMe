@@ -371,12 +371,13 @@ export class Run {
       const media = this.d.buffers?.find((b: Obj) => b.media)
       let mediaStart = 0
       if (media) {
-        const { id } = await this.host.media('start', {
+        const { id, elapsed } = await this.host.media('start', {
           ...media,
           duration: Math.min(300, this.plan.timeoutMs / 1000 + 1),
         })
         this.task = id
-        mediaStart = this.now()
+        // Elapsed time includes first-frame work in the encoder process.
+        mediaStart = this.now() - Math.max(0, elapsed ?? 0) * 1000
         if (this.done) {
           await this.host.media('clear', { id })
           return
