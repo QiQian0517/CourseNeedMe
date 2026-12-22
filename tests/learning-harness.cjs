@@ -43,7 +43,11 @@ module.exports = (test, fixture = false) => {
       for (let i = 0; i < 200; i++) {
         const page = require('electron').webContents.getAllWebContents().find((w) => w.getURL() === url)
         if (page && !page.isLoadingMainFrame() && page.mainFrame.origin === origin &&
-            await page.executeJavaScript("document.readyState === 'complete'")) return page
+            await page.executeJavaScript("document.readyState === 'complete'")) {
+          // A committed document may still have no compositor surface under Xvfb.
+          const first = await page.capturePage()
+          if (!first.isEmpty()) return page
+        }
         await wait(50)
       }
       throw Error('Local fixture did not finish loading')
