@@ -95,6 +95,7 @@ export class Automation {
   private contexts = new Map<number, PageContext>()
   private downloads = new Map<number, PageContext>()
   private historyAllowed = false
+  private extensionsAllowed = false
   private historyRevision = 0
   private historyIds = new Set<number>()
   private grant: ReturnType<Passwords['readGrant']> = null
@@ -122,6 +123,7 @@ export class Automation {
     private deps: IpcDeps,
     private passwords: Passwords
   ) {
+    this.extensionsAllowed = deps.settings.aiExtensionsAllowed
     try { this.historyAllowed = this.browser.history.hasAiAccess() } catch { this.historyAllowed = false }
     try { this.grant = passwords.readGrant() } catch { this.grant = null }
     this.keyboard = new AiKeyboard(this.browser)
@@ -179,6 +181,7 @@ export class Automation {
       pauseReason: this.pauseReason,
       pauseUntil: this.pauseUntil,
       historyAllowed: this.historyAllowed,
+      extensionsAllowed: this.extensionsAllowed,
       vaultOrigin: this.siteGrant?.origin ?? null,
       fullVault: this.fullVault,
       tokens: this.tokens,
@@ -212,6 +215,7 @@ export class Automation {
     this.browser.aiPointer.destroy()
     this.detachWindow?.()
     this.detachWindow = undefined
+    this.deps.transcribe.pauseAiDownloads()
     this.api?.close()
     this.api = undefined
     this.resetHistorySession()
@@ -332,6 +336,11 @@ export class Automation {
       } finally {
         this.starting = false
       }
+    } else if (action === 'allowExtensions' || action === 'denyExtensions') {
+      const enabled = action === 'allowExtensions'
+      this.deps.settings.setAiExtensionsAllowed(enabled)
+      this.extensionsAllowed = enabled
+      if (!enabled) this.deps.transcribe.pauseAiDownloads()
     } else if (action === 'allowHistory' || action === 'denyHistory') {
       const enabled = action === 'allowHistory'
       this.browser.history.setAiAccess(enabled)
@@ -610,7 +619,7 @@ export class Automation {
   private async run(name: string, a: Record<string, any>) {
     if(name==='session_stats') return this.usage.report()
     if (this.pauseReason && name === 'app_status') return this.operation(name, a)
-    const read = ['app_status', 'model_list', 'browser_tabs', 'browser_wait', 'browser_screenshot',
+    const read = ['app_status', 'model_list', 'model_status', 'browser_tabs', 'browser_wait', 'browser_screenshot',
       'browser_screenshot_region','page_checkpoint','page_locate','page_hit_test','page_assert','page_ready','page_diff',
       'tabs_find', 'page_text', 'page_snapshot', 'page_find', 'page_select', 'page_markdown',
       'page_links', 'page_images', 'page_tables', 'video_list', 'task_status', 'task_result',
@@ -743,16 +752,35 @@ export class Automation {
         onExpiry: this.pauseReason === 'manual' ? 'stop' : this.pauseReason ? 'resume' : null,
         pollAfterMs: this.pauseReason ? 2000 : 0,
         history: this.historyAllowed,
+        extensions: this.extensionsAllowed,
+        extensionTypes: ['models'],
         vault: this.fullVault ? 'full' : this.siteGrant ? 'site' : this.state().oneTimeTab ? 'once' : 'off'
       }
-    if (name === 'model_list') {
-      const state = transcribe.state()
-      return state.models.map(({ id, label, ready }) => ({
-        id,
-        label,
-        ready,
-        selected: id === state.selectedModel
-      }))
+    if (name.startsWith('model_')) {
+      const list = () => {
+        const state = transcribe.state()
+        return state.models.map(({ id, label, hint, sizeBytes, received, downloading, phase, ready, error, aiDownload }) => ({
+          id, label, hint, sizeBytes, received, downloading, phase, ready, aiDownload,
+          progress: ready ? 100 : Math.min(99, Math.floor(received * 100 / Math.max(1, sizeBytes))),
+          error: error ? '模型下载失败，请重试或在设置中查看详情' : null,
+          selected: id === state.selectedModel
+        }))
+      }
+      if (name === 'model_list') return list()
+      const item = list().find(m => m.id === a.id)
+      if (!item) throw Error('未知的转写模型')
+      if (name === 'model_status') return item
+      if (!this.extensionsAllowed) throw Error('用户未授权自行下载拓展，请在其他授权中开启后再下载或切换模型')
+      if (name === 'model_select') {
+        if (!item.ready) throw Error('模型尚未就绪，请先下载并等待校验完成')
+        transcribe.selectModel(item.id)
+      } else if (name === 'model_pause') {
+        if (item.downloading && !item.aiDownload) throw Error('不能暂停用户发起的模型下载')
+        transcribe.pauseModel(item.id)
+      } else if (name === 'model_download' || name === 'model_resume') {
+        if (!item.ready && !item.downloading) void transcribe.downloadModel(item.id, true)
+      } else throw Error('工具不可用')
+      return list().find(m => m.id === item.id)
     }
     const tabs = this.browser.tabsState().tabs.filter((t) => !t.incognito && !t.historyPage)
     if (name === 'browser_tabs')
@@ -1057,7 +1085,10 @@ export class Automation {
         if (!previous.some((d) => d.id === task.id)) this.downloads.set(task.id, g)
         return { id: task.id }
       }
-      const previous = transcribe.state().jobs
+      const current = transcribe.state()
+      if (!current.models.some(m => m.id === current.selectedModel && m.ready))
+        throw Error(this.extensionsAllowed ? '转写模型未就绪，请先下载或切换模型' : '转写模型未就绪，请用户下载模型或授权自行下载拓展')
+      const previous = current.jobs
       const range = a.start == null && a.end == null ? undefined : { start: a.start ?? 0, end: a.end }
       const task = transcribe.startVideo(item, url, undefined, range)
       if (!previous.some((j) => j.id === task.id)) this.transcripts.set(task.id, g)

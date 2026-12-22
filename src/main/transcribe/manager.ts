@@ -117,6 +117,7 @@ export class TranscribeManager {
   private jobs: Job[] = []
   private selectedModel: TranscribeModelId = defaultModel()
   private language: TranscribeLanguage = 'zh'
+  private readonly aiDownloads = new Set<TranscribeModelId>()
   private readonly downloads = new Map<TranscribeModelId, AbortController>()
   private readonly phases = new Map<TranscribeModelId, string>()
   private readonly modelErrors = new Map<TranscribeModelId, string>()
@@ -191,6 +192,7 @@ export class TranscribeManager {
           sizeBytes: status.total,
           received: status.received,
           downloading: this.downloads.has(model.id),
+          aiDownload: this.aiDownloads.has(model.id),
           phase: this.phases.get(model.id) ?? '',
           error: this.modelErrors.get(model.id) ?? null,
           ready: status.ready
@@ -453,12 +455,17 @@ export class TranscribeManager {
     }
   }
 
-  /** 只有设置页的显式操作会发起模型下载。每个模型独立暂停和续传。 */
-  async downloadModel(id: TranscribeModelId): Promise<void> {
+  pauseAiDownloads(): void {
+    for (const id of this.aiDownloads) this.pauseModel(id)
+  }
+
+  /** 设置页与已授权的 AI 共用相同下载源、校验与续传逻辑。 */
+  async downloadModel(id: TranscribeModelId, byAI = false): Promise<void> {
     if (!specOf(id)) throw new Error('未知的识别模型')
     if (this.closed || this.downloads.has(id) || this.deps.store.status(id).ready) return
     const controller = new AbortController()
     this.downloads.set(id, controller)
+    if (byAI) this.aiDownloads.add(id)
     this.modelErrors.delete(id)
     this.scheduleEmit()
     try {
@@ -472,7 +479,7 @@ export class TranscribeManager {
         }
       )
       // 首次安装即可使用，已有可用选择时保留用户的偏好。
-      if (!this.deps.store.status(this.selectedModel).ready) this.selectModel(id)
+      if (!controller.signal.aborted && !this.deps.store.status(this.selectedModel).ready) this.selectModel(id)
     } catch (err) {
       if (!controller.signal.aborted) {
         this.modelErrors.set(id, describeError(err))
@@ -481,6 +488,7 @@ export class TranscribeManager {
     } finally {
       this.phases.delete(id)
       this.downloads.delete(id)
+      this.aiDownloads.delete(id)
       this.scheduleEmit()
     }
   }

@@ -468,7 +468,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         const afterDelete=process.env.VD_AI_REOPEN==='2'
         await waitFor(async()=>await entries()===(afterDelete?2:3),5000,'重启后显示已保存的条目')
         assert((await state()).historyAllowed === !afterDelete, '浏览记录授权和撤销跨重启保存')
+        assert((await state()).extensionsAllowed === !afterDelete, '模型授权和撤销跨重启保存')
         if (!afterDelete) {
+          await click('.extensions-toggle')
+          await waitFor(async () => !(await state()).extensionsAllowed, 3000, '离线撤销模型授权')
           await click('.history-toggle')
           await waitFor(async () => !(await state()).historyAllowed, 3000, '离线撤销浏览记录授权')
           assert((await state()).fullVault, '服务关闭时的完全授权跨重启保存')
@@ -511,6 +514,16 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         const request=(name:string,args:object)=>fetch(ai.url+'/api/v1/tools/'+name,{method:'POST',
           headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(args)})
         const tab=browser.activeTab!.id
+        const tiny = {id:'whisper-tiny'}
+        assert((await request('model_status',tiny)).ok && !(await request('model_download',tiny)).ok,'默认仅可查看模型')
+        await click('.extensions-toggle')
+        await waitFor(async () => (await state()).extensionsAllowed,3000,'模型授权')
+        for (const id of ['whisper-tiny','sensevoice']) {
+          assert((await request('model_select',{id})).ok && ctx.transcribe.state().selectedModel === id,'切换模型 '+id)
+        }
+        await click('.extensions-toggle')
+        await waitFor(async () => !(await state()).extensionsAllowed,3000,'撤销模型授权')
+        assert(!(await request('model_select',tiny)).ok,'撤销后禁止切换')
         const setHistory = async (enabled: boolean) => {
           await click('.history-toggle')
           await waitFor(async () => (await state()).historyAllowed === enabled, 3000, '浏览记录授权更新')
@@ -843,6 +856,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         await click('.pause-ai')
         await waitFor(() => has('.status-bar.paused'), 2500, '手动暂停')
         const manualPause = await status()
+        assert((await request('model_list',{})).ok,'暂停仍可查询模型')
         assert(!(await request('browser_sequence',{tab,steps:[{action:'mouse_click',x:70,y:105}]})).ok,'暂停不允许序列')
         assert(!(await request('mouse_probe',{tab,points:[[70,105]]})).ok,'暂停不允许悬停探测')
         assert(manualPause.pauseReason === 'manual' && !manualPause.actions && manualPause.onExpiry === 'stop', '主动暂停状态')
@@ -875,6 +889,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         await click('.full-vault')
         await click('.confirm-full')
         await waitFor(async () => (await state()).fullVault, 3000, '离线完全授权')
+        await click('.extensions-toggle')
+        await waitFor(async () => (await state()).extensionsAllowed,3000,'离线模型授权')
         assert(!(await state()).url, '授权不启动服务')
         return '普通页、无痕隔离、多域名、任意域名、单次与完全授权、撤权、停用均正常'
       }finally{await ui("window.api.invoke('ai.change','stop')")}
@@ -1599,16 +1615,49 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     await step('转写：首次联网下载单个模型', async () => {
       const initial = transcribe.state()
       assert(initial.models.every(m => !m.ready && !m.received && !m.downloading), '必须从空模型目录开始')
-      browser.send('show-view', 'settings')
-      const row = '[data-model="whisper-tiny"] '
-      await waitFor(() => has(row + '.fa-download'), 5000, '设置页下载按钮')
-      assert(!/ffmpeg/i.test(await text('.settings-view .group')), '空模型目录只提示下载模型')
-      await click(row + 'button')
-      await waitFor(() => has(row + 'progress'), 10000, '模型下载进度条')
-      await waitFor(() => {
-        const model = transcribe.state().models.find(m => m.id === 'whisper-tiny')
-        return model?.error || model?.ready
-      }, 285000, '模型下载和校验')
+      if (process.env.VD_SMOKE_AI_MODEL === '1') {
+        browser.send('show-view', 'ai')
+        const ai = await ui("window.api.invoke('ai.change','start',0)")
+        try {
+          const dir = app.getPath('userData')
+          const file = (await fs.readdir(dir)).find(n => /^ai-[a-f0-9]+\.token$/.test(n))!
+          const secret = await fs.readFile(join(dir,file),'utf8')
+          const call = (name:string) => fetch(ai.url+'/api/v1/tools/'+name,{
+            method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},
+            body:JSON.stringify({id:'whisper-tiny'})
+          })
+          const grant = async (enabled:boolean) => {
+            await click('.extensions-toggle')
+            await waitFor(async () => (await ui("window.api.invoke('ai.state')")).extensionsAllowed === enabled,3000,'变更下载权限')
+          }
+          const current = () => transcribe.state().models.find(m => m.id === 'whisper-tiny')!
+          await waitFor(() => has('.extensions-toggle'),5000,'拓展授权开关')
+          assert(!(await call('model_download')).ok,'未授权禁止下载')
+          await grant(true)
+          assert((await call('model_download')).ok,'授权下载')
+          await waitFor(async () => current().received > 0 && await has('.ai-model-progress'),60000,'AI 下载进度')
+          await grant(false)
+          await waitFor(() => !current().downloading,5000,'撤销暂停')
+          assert(!current().ready && !(await call('model_resume')).ok,'撤销后禁止继续')
+          await grant(true)
+          assert((await call('model_resume')).ok,'恢复下载')
+          await waitFor(() => current().error || current().ready,240000,'模型校验')
+          assert((await call('model_select')).ok,current().error || '切换已下载模型')
+        } finally {
+          await ui("window.api.invoke('ai.change','stop')")
+        }
+      } else {
+        browser.send('show-view', 'settings')
+        const row = '[data-model="whisper-tiny"] '
+        await waitFor(() => has(row + '.fa-download'), 5000, '设置页下载按钮')
+        assert(!/ffmpeg/i.test(await text('.settings-view .group')), '空模型目录只提示下载模型')
+        await click(row + 'button')
+        await waitFor(() => has(row + 'progress'), 10000, '模型下载进度条')
+        await waitFor(() => {
+          const model = transcribe.state().models.find(m => m.id === 'whisper-tiny')
+          return model?.error || model?.ready
+        }, 285000, '模型下载和校验')
+      }
       const state = transcribe.state()
       const target = state.models.find(m => m.id === 'whisper-tiny')
       assert(target?.ready && state.selectedModel === target.id, target?.error || '未自动选中下载的模型')

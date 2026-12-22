@@ -232,6 +232,19 @@ async function copy(value: string, label: string) {
           </button>
         </div>
         <p>{{ ai.historyAllowed ? '已授权' : '未授权' }} · 允许查看和搜索普通浏览记录，包括标题、网址和访问时间。关闭服务或重启后仍保留授权，可随时撤销。</p>
+        <div class="line">
+          <strong class="grow">允许 AI 自行下载拓展</strong>
+          <button class="toggle extensions-toggle" role="switch" aria-label="允许 AI 自行下载拓展"
+            :aria-checked="ai.extensionsAllowed" :disabled="busy"
+            @click="change(ai.extensionsAllowed ? 'denyExtensions' : 'allowExtensions', 0)">
+            <span></span>
+          </button>
+        </div>
+        <p>{{ ai.extensionsAllowed ? '已授权' : '未授权' }} · 目前仅支持下载和切换转写模型，工具、插件暂未开放。下载会占用流量和磁盘空间。授权跨重启保留，撤销后暂停 AI 发起的下载。</p>
+        <div v-for="model in store.transcribe.models.filter(m => m.aiDownload)" :key="model.id">
+          {{ model.label }}
+          <progress class="ai-model-progress" :max="model.sizeBytes" :value="model.received"></progress>
+        </div>
       </section>
       <details v-if="ai.url && ai.stats">
         <summary>本次控制统计 · {{ ai.stats.calls }} 次调用</summary>

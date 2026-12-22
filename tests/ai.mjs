@@ -71,11 +71,26 @@ try {
   assert(deniedHistory.isError && deniedHistory.content[0].text.includes('用户未授权'))
   console.log('history authorization, discovery and revocation passed')
   const invoke = async (name, args = {}) => {
-    const response = await client.callTool({ name, arguments: args })
+    let response = await client.callTool({ name, arguments: args })
+    if (response.isError && JSON.parse(response.content[0].text).code === 'PAUSED') {
+      const deadline = Date.now() + 30000
+      let status
+      do {
+        await new Promise(resolve => setTimeout(resolve, 2000))
+        status = JSON.parse((await client.callTool({name:'app_status', arguments:{}})).content[0].text)
+      } while (status.paused && Date.now() < deadline)
+      assert.equal(status.paused, false)
+      assert((await invoke('browser_tabs')).some(t => t.id === tab && t.active))
+      await invoke('page_snapshot', {tab})
+      response = await client.callTool({ name, arguments: args })
+    }
     assert(!response.isError, JSON.stringify(response.content[0]).slice(0, 150))
     return JSON.parse(response.content[0].text)
   }
   assert((await invoke('browser_tabs')).some((t) => t.id === tab))
+  assert.equal((await invoke('model_list')).length,6)
+  const deniedModel = await client.callTool({ name:'model_select', arguments:{id:'whisper-tiny'} })
+  assert(deniedModel.isError && deniedModel.content[0].text.includes('用户未授权'))
   assert((await invoke('page_text', { tab })).text.includes('运动与画面'))
   const readyState = await invoke('page_ready', {tab, until:'text',text:'运动与画面'})
   assert(readyState.ready)

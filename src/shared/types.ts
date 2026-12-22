@@ -156,6 +156,7 @@ export type TranscribeModelId =
   | 'whisper-large-v3'
 
 export interface TranscribeModelInfo {
+  aiDownload?: boolean
   id: TranscribeModelId
   label: string
   /** 一句话说明适合什么场景 */
@@ -294,6 +295,7 @@ export interface AiState {
   url: string
   prompt: string
   historyAllowed: boolean
+  extensionsAllowed: boolean
   vaultOrigin: string | null
   fullVault: boolean
   oneTimeTab: number | null
@@ -301,7 +303,7 @@ export interface AiState {
   recent: string[]
   stats?: { calls:number; failed:number; ms:number; chars:number; images:number; imageBytes:number; pixels:number; tokens:number; started:number; manual:number; interrupted:number }
 }
-export type AiAction = 'pause' | 'resume' | 'allowHistory' | 'denyHistory' | 'start' | 'stop' | 'vault' | 'siteVault' | 'fullVault' | 'resetVault'
+export type AiAction = 'pause' | 'resume' | 'allowHistory' | 'denyHistory' | 'allowExtensions' | 'denyExtensions' | 'start' | 'stop' | 'vault' | 'siteVault' | 'fullVault' | 'resetVault'
 export interface InvokeApi {
   'ai.state': { args: []; result: AiState }
   'ai.change': { args: [action: AiAction, id?: number, value?: number]; result: AiState }

@@ -2,27 +2,28 @@
 
 CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面浏览器。连接 Codex 等本机 AI 工具后，你可以让它浏览网页、对比资料、操作表单或阅读课程视频。浏览器还支持视频下载和本地语音转写。
 
-[下载 v2.1.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.1.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v2.2.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.2.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
 
-## v2.1.0 · AI 操作与交互体验升级
+## v2 · 让 AI 帮你读网页、看课程、操作浏览器
 
-- **看得见，也能随时接管。** 右侧首项是 AI 控制。运行时左侧浏览区亮起蓝紫色边框，指针和键盘提示显示操作。点击、输入或滚动即可接管，停止操作 15 秒后自动恢复。右侧栏可独立使用。
-- **更完整的网页操作。** 支持悬停、滚轮、双击、拖动、组合键和键鼠联动。AI 可以按区域读取网页、从截图定位控件，批量执行步骤并验证结果。
-- **减少重复读取。** 支持多词检索、局部截图、拼图、页面差异和批量悬停。控制页可查看本次调用次数、耗时和文字 Token 估算。
-- **权限由你管理。** 服务默认关闭。密码箱及浏览记录可在服务关闭时授权，长期授权跨重启保留，可随时撤销。使用前请阅读[授权与隐私说明](#ai-control)。
+- **查资料**　AI 能跨标签页搜索，提取正文和表格，对照不同来源，也能点击链接、填写表单和下载文件。
+- **看课程**　让 AI 先检索字幕或本地转写，定位相关时间段，再用拼图预览和单帧截图核对课件。可以只转写指定片段。
+- **随时接管**　在右侧手动开启服务，通过本机 HTTP 或 MCP 接入 AI。左侧显示 AI 的操作过程，点击或滚动即可接管。无痕页不向 AI 开放，敏感功能需[单独授权](#ai-control)。
+
+**v2.1.0** 改进了鼠标、键盘和接管体验。AI 可以悬停、拖动、使用组合键，并通过局部截图和页面差异核对操作结果。
 
 ## 下载安装
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.1.0/CourseNeedMe-2.1.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.1.0/CourseNeedMe-2.1.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.1.0/CourseNeedMe-2.1.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.1.0/CourseNeedMe-2.1.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/CourseNeedMe-2.2.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/CourseNeedMe-2.2.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/CourseNeedMe-2.2.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/CourseNeedMe-2.2.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
 **Mac 首次打开被拦截？** 查看 [Mac 安全验证指南（中英文图解）](docs/mac-security.md)，核对安装包并找到「仍要打开」（Open Anyway）。
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.1.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.1.0.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.2.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.2.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
@@ -43,7 +44,7 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 | 点击底栏 **暂停** | AI 只能读取。点击 **恢复** 可继续，手动暂停满 2 分钟后服务自动关闭。 |
 | 点击底栏 **终止** | 立即关闭本机服务，当前令牌失效。下次开启后重新复制接入提示词。 |
 
-**授权范围**　开启服务后，已连接的工具能读取和操作所有普通标签页，包括已登录的网站。无痕页不开放。密码箱和浏览记录需要[单独授权](#ai-control)，长期授权在关闭服务或重启后仍保留。请只连接可信工具。
+**授权范围**　开启服务后，已连接的工具能读取和操作所有普通标签页，包括已登录的网站。无痕页不开放。密码箱、浏览记录和拓展下载需要[单独授权](#ai-control)，长期授权在关闭服务或重启后仍保留。请只连接可信工具。
 
 启动后在后台向 GitHub 检查最新正式版。仅发现新版本时显示提示，点击后打开发布页，超时或离线时静默结束。
 
@@ -78,6 +79,7 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - 暂停期间接口仅允许读取。批量截帧会中止，已经开始的下载和转写可在各自的任务列表中管理。客户端遇到暂停时应每 2 秒轮询 `app_status`。`pauseReason` 为 `manual` 表示手动暂停，`interrupted` 表示用户操作打断。`remainingSeconds` 为剩余秒数。等 `paused=false` 后重新读取当前标签页和页面快照再操作，服务关闭后停止轮询。
 - 开启即允许操作全部普通标签页，包括已登录的网站、新页面、跨站导航、点击、提交表单、下载、转写和截帧。无痕页不开放。服务停止后，已开始的下载或转写可以在对应页面停止。
 - 浏览记录通过地址栏的时钟按钮或 Ctrl+H 打开为独立内部标签页。AI 使用单独的只读临时页，连续查询时复用，调用 `history_open` 并传入最近一页返回的 `id` 可打开原始网址。下一次非历史操作自动关闭临时页，保留手动打开的历史页及右侧栏。内部页不提供网页截图或 DOM 操作。
+- 「AI 控制 → 其他授权 → 允许 AI 自行下载拓展」默认关闭，可在服务关闭时调整，跨重启保留。目前仅支持六款内置转写模型，工具和插件暂未开放。AI 可随时用 `model_list` 和 `model_status` 查询大小和进度。授权后可用 `model_download` 按需下载单款模型，每两秒查询一次状态，就绪后用 `model_select` 切换。支持 `model_pause` 和 `model_resume`，不提供删除接口。撤销授权或停止服务会暂停 AI 发起的下载，保留已下载部分。
 - 「AI 控制 → 其他授权 → 允许 AI 查看浏览记录」默认关闭。无需启动服务即可授权或撤销，关闭服务和重启应用都会保留选择。REST 和 MCP 始终列出 `history_list` 和 `history_open`，未授权调用会明确提示。开启后可按 `query` 搜索标题和网址，按 `offset`、`limit` 分页。只返回普通浏览记录的编号、标题、去除查询参数与片段的网址和访问时间，不提供删除接口。此权限独立于密码箱，不影响普通标签页的前进、后退。
 - 密码箱默认不授权。可在服务关闭时授权或撤销。安全授权可选择当前页仅一次，或记住一个网站和指定账号。完全授权需确认风险，可重复使用所有匹配账号。网站授权和完全授权互相替换，关闭服务或重启后仍有效，直到撤销或关闭密码管理。删除指定账号也会清除对应的网站授权。普通页面沿用浏览器的 Cookie 和 IndexedDB，是否保持登录由网站决定。
 - 可在 AI 控制页或设置中新增密码，多个域名用空格或逗号分隔，精确匹配 HTTPS 网站，默认不含子域名。域名留空并确认后适用任意 HTTPS 网站。目标网页能读取填入的密码，完全授权和任意域名组合可能导致凭据泄露，建议尽量指定域名。

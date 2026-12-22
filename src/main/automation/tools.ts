@@ -1,4 +1,5 @@
 import { z } from 'zod'
+const model = { id: z.enum(['sensevoice', 'whisper-tiny', 'whisper-base', 'whisper-small', 'whisper-medium', 'whisper-large-v3']) }
 const tab = { tab: z.number().int().positive() }
 const key = z.string().regex(/^(?:[A-Za-z0-9]|Ctrl|Control|Alt|Shift|Meta|Space|Tab|Enter|Escape|Backspace|Delete|Home|End|PageUp|PageDown|Arrow(?:Left|Right|Up|Down))$/)
 const chord = { ...tab, keys: z.array(key).min(1).max(8) }
@@ -186,7 +187,12 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
     action: z.enum(['pause', 'resume', 'cancel'])
   }),
   download_list: tool('列出本次会话发起的下载', tab),
-  model_list: tool('列出语音模型及就绪状态'),
+  model_list: tool('列出六款语音模型、适用场景、大小、下载进度、就绪与选中状态。无需拓展授权。'),
+  model_status: tool('按 id 查询模型下载状态及进度。ready 为真后可调用 model_select。', model),
+  model_download: tool('需用户授权自行下载拓展。按 id 异步下载一款内置模型，支持断点续传。每两秒用 model_status 查询进度。', model),
+  model_pause: tool('需拓展授权。暂停 AI 发起的模型下载，保留已下载部分。', model),
+  model_resume: tool('需拓展授权。按 id 继续下载该模型。', model),
+  model_select: tool('需拓展授权。切换到已就绪的模型，用于后续转写。', model),
   transcript_start: tool('转写视频，可用 start、end 指定秒数，仅识别所选范围并保留原时间戳。省略 end 则到结尾。', {
     ...tab,
     video_id: z.string().max(200),

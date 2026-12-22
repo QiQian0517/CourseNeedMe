@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute } from 'node:path'
 import type { Settings } from '../shared/types'
 
@@ -71,6 +71,26 @@ export class SettingsStore {
       result[key] = value as never
     }
     return result
+  }
+
+  // Keep AI grants outside the general settings.update patch. Only the current
+  // catalog is covered; new executable extension types must not inherit this grant.
+  private get modelGrantFile(): string {
+    return this.file + '.ai-models'
+  }
+
+  get aiExtensionsAllowed(): boolean {
+    try { return readFileSync(this.modelGrantFile, 'utf8') === 'models-v1' }
+    catch { return false }
+  }
+
+  setAiExtensionsAllowed(enabled: boolean): void {
+    if (!enabled) {
+      rmSync(this.modelGrantFile, { force: true })
+      return
+    }
+    mkdirSync(dirname(this.file), { recursive: true })
+    writeFileSync(this.modelGrantFile, 'models-v1', { mode: 0o600 })
   }
 
   get(): Settings {
