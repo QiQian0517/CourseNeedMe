@@ -3,6 +3,8 @@
 import { pageCommand } from '../main/automation/page'
 import { installLoginFill } from './login'
 import { ipcRenderer } from 'electron'
+import { observeUserInput } from './userInput'
+observeUserInput(false)
 import { PAGE_CHANNEL, type PageCaptureReply, type PageFoundItem, type PageReport } from '../shared/page'
 
 const MEDIA_RE = /\.(mp4|m4v|webm|ogv|mov|mkv|flv|avi|3gp|mpg|mpeg|wmv|rmvb|m3u8|mpd|m4s)(?:[?#]|$)/i
@@ -14,10 +16,10 @@ type ThumbState = { url: string; data: string | null; settled: boolean }
 
 const isTopFrame = window.self === window.top
 if (isTopFrame) installLoginFill()
-// 子页面只接受主进程的固定视频指令，不向网站暴露 IPC。
+// 子页面只接受主进程的固定的页面和视频指令，不向网站暴露 IPC。
 else ipcRenderer.on('course:player', async (_, request) => {
   const { id, origin, op, args } = request
-  if (!['video_list','video_frame','video_seek','video_play','video_pause','video_speed','video_subtitles','frame_rect','safe_view'].includes(op)) return
+  if (!['page_snapshot','browser_click','video_list','video_rect','video_frame','video_seek','video_play','video_pause','video_speed','video_subtitles','frame_rect','safe_view'].includes(op)) return
   try {
     const value = await pageCommand(origin,op,args)
     ipcRenderer.send('course:player:'+id, {value})

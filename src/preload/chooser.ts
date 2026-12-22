@@ -1,4 +1,6 @@
 import { ipcRenderer } from 'electron'
+import { observeUserInput } from './userInput'
+observeUserInput(false)
 import type { Account, Choice } from '../main/loginChooser'
 
 function choose(choice: Choice | null): void {

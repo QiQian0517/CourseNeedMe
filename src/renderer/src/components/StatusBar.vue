@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import AiMark from './AiMark.vue'
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { activeDownloads, setView, store } from '../store'
 
+const now = ref(Date.now())
+watch(() => store.ai?.pauseUntil, (until, _, cleanup) => {
+  if (!until) return
+  now.value = Date.now()
+  const timer = setInterval(() => { now.value = Date.now() }, 250)
+  cleanup(() => clearInterval(timer))
+}, { immediate: true })
+const seconds = computed(() => Math.max(0, Math.ceil(((store.ai?.pauseUntil || 0) - now.value) / 1000)))
+const pauseAI = () => window.api.invoke('ai.change', store.ai?.pauseReason ? 'resume' : 'pause')
 const stopAI = () => window.api.invoke('ai.change', 'stop')
 const videoCount = computed(() => store.videos.items.length)
 
@@ -31,7 +40,7 @@ const toastText = computed(() => store.toast?.message ?? '')
 </script>
 
 <template>
-  <footer class="status-bar">
+  <footer class="status-bar" :class="{ running: store.ai?.url && !store.ai.pauseReason, paused: store.ai?.pauseReason }">
     <span class="target" :title="store.targetUrl">{{ store.targetUrl }}</span>
 
     <Transition name="fade">
@@ -42,11 +51,17 @@ const toastText = computed(() => store.toast?.message ?? '')
     </Transition>
 
     <span class="spacer"></span>
-    <button v-if="store.ai?.url" class="item on" aria-label="AI 已开启，打开控制页" title="打开 AI 控制" @click="setView('ai', {forceOpen:true})">
-      <AiMark /> 已开启
+    <button v-if="store.ai?.url" class="item on" aria-label="打开 AI 控制页" title="打开 AI 控制" @click="setView('ai', {forceOpen:true})">
+      <AiMark /> {{ store.ai.pauseReason === 'manual' ? '手动暂停' : store.ai.pauseReason ? '用户操作中' : '已开启' }}
     </button>
-    <button v-if="store.ai?.url" class="item" style="font-weight:600;background:#a71930" title="立即停止 AI 控制" @click="stopAI">
-      <i class="fa-solid fa-stop"></i>停止
+    <button v-if="store.ai?.url" class="item pause-ai" data-ai-control @click="pauseAI"
+      :title="store.ai.pauseReason ? '立即恢复 AI 操作' : '暂停操作，仅允许读取，两分钟后关闭服务'">
+      <i class="fa-solid" :class="store.ai.pauseReason ? 'fa-play' : 'fa-pause'"></i>
+      {{ store.ai.pauseReason ? '恢复' : '暂停' }}
+      <span v-if="store.ai.pauseReason">{{ seconds }}秒后{{ store.ai.pauseReason === 'manual' ? '终止' : '恢复' }}</span>
+    </button>
+    <button v-if="store.ai?.url" data-ai-control class="item" style="font-weight:600;background:#a71930" title="立即停止 AI 控制" @click="stopAI">
+      <i class="fa-solid fa-stop"></i>终止
     </button>
 
     <button
@@ -72,10 +87,16 @@ const toastText = computed(() => store.toast?.message ?? '')
 </template>
 
 <style scoped>
+.status-bar.running { background: linear-gradient(105deg, #205add, #7633d1); }
+.status-bar.paused { background: #424957; }
+.pause-ai { font-variant-numeric: tabular-nums; font-weight: 600; }
+.status-bar [data-ai-control] { flex: none; }
 .status-bar {
   display: flex;
   align-items: center;
   gap: 12px;
+  overflow: hidden;
+  white-space: nowrap;
   height: var(--status-height);
   padding: 0 10px;
   background: var(--status-bg);
@@ -139,5 +160,14 @@ const toastText = computed(() => store.toast?.message ?? '')
 
 .item.dim {
   opacity: 0.7;
+}
+@container (max-width: 465px) {
+  .status-bar:has(.pause-ai) .item:not([data-ai-control]) { display: none; }
+}
+@container (max-width: 540px) {
+  .status-bar { gap: 3px; padding: 0 4px; }
+  .item { padding: 0 4px; flex: none; }
+  .toast { min-width: 0; }
+  .spacer { display: none; }
 }
 </style>

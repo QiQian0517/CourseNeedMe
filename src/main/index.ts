@@ -1,3 +1,4 @@
+import { trackNetwork } from './automation/network'
 import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, dialog, Menu, session, type Session } from 'electron'
 import { join } from 'node:path'
@@ -175,6 +176,7 @@ if (!app.requestSingleInstanceLock()) {
 
 /** 监听所有响应头，把视频、播放列表识别出来交给登记表。 */
 function installNetworkSniffer(ses: Session, registry: VideoRegistry): void {
+  trackNetwork(ses)
   ses.webRequest.onHeadersReceived((details, callback) => {
     try {
       // 没有 webContentsId 的是主进程自己的请求；出错状态码的响应不含可用的媒体信息。

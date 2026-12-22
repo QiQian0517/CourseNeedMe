@@ -1,5 +1,12 @@
 import { z } from 'zod'
 const tab = { tab: z.number().int().positive() }
+const key = z.string().regex(/^(?:[A-Za-z0-9]|Ctrl|Control|Alt|Shift|Meta|Space|Tab|Enter|Escape|Backspace|Delete|Home|End|PageUp|PageDown|Arrow(?:Left|Right|Up|Down))$/)
+const chord = { ...tab, keys: z.array(key).min(1).max(8) }
+const axis = z.number().min(0).max(100000)
+const point = { ...tab, x: axis, y: axis, unit: z.enum(['px', 'percent']).default('px') }
+const button = z.enum(['left','right','middle']).default('left')
+const durationMs = z.number().int().min(0).max(5000)
+const coords = '坐标相对网页视口，默认 CSS 像素，unit=percent 为 0–100。'
 const video = { ...tab, index: z.number().int().min(0).max(100).default(0) }
 const offset = z.number().int().min(0).default(0)
 const time = z.number().min(0).max(604800)
@@ -7,18 +14,73 @@ const page = { ...tab, offset, limit: z.number().int().min(1).max(30000).default
 const target = { ...tab, snapshot: z.string().max(30), element: z.number().int().min(0).max(499) }
 const job = { ...tab, id: z.string().max(100) }
 const width = z.number().int().min(160).max(1600).default(960)
+const phrase = z.string().trim().min(1).max(200)
+const queries = z.array(phrase).min(1).max(16)
+const filters = {
+  roles: z.array(z.string().min(1).max(40)).max(20).optional(), role: phrase.optional(),
+  label: phrase.optional(), within: phrase.optional(), visibleOnly: z.boolean().optional(),
+  region: z.union([z.enum(['left','right','top','bottom']),z.strictObject({x:axis,y:axis,width:axis,height:axis})]).optional()
+}
+const crop = z.strictObject({x:axis,y:axis,width:axis,height:axis,unit:point.unit,name:z.string().max(32).optional()})
+const shot = {
+  width, cursor:z.boolean().default(false), region:crop.optional(), regions:z.array(crop).min(1).max(8).optional(),
+  centerCursor:z.boolean().optional(), radius:z.number().int().min(16).max(800).default(160),
+  snapshot:target.snapshot.optional(),element:target.element.optional(),scale:z.number().min(.1).max(4).optional(),
+  grid:z.boolean().optional(),numbers:z.boolean().optional(),from:z.string().max(60).optional(),
+  mode:z.enum(['full','thumbnail','native','diff','region','element','cursor','sheet']).optional()
+}
+const until = z.enum(['dom','visual_stable','text','text_gone','element','element_gone','network_idle','changed'])
+const ready = {until:until.default('dom'),text:phrase.optional(),...filters,timeoutMs:z.number().int().min(100).max(30000).default(5000),
+  stableMs:z.number().int().min(100).max(5000).default(400),region:crop.optional()}
+const expect = z.strictObject({contains:queries.optional(), notContains:queries.optional(),
+  element:z.strictObject(filters).optional(),count:z.number().int().nonnegative().optional()})
+const observe = z.strictObject({...filters,wait:until.optional(),timeoutMs:ready.timeoutMs,stableMs:ready.stableMs,text:phrase.optional(),
+  screenshot:z.strictObject(shot).optional(),diff:z.boolean().optional(),snapshot:z.boolean().optional(),queries:queries.optional()})
+const hover = { ...tab, waitMs:z.number().int().min(0).max(3000).default(300),unit:point.unit,
+  observe:z.literal('text_diff').optional(),return:z.literal('text_diff').optional() }
+const step = z.object({action:z.string().min(1).max(48)}).catchall(z.unknown())
 const tool = (description: string, shape: z.ZodRawShape = {}) => {
   const schema = z.strictObject(shape)
   const { $schema: _, ...inputSchema } = z.toJSONSchema(schema, { target: 'draft-7', io: 'input' })
   return { description, schema, inputSchema }
 }
 export const tools: Record<string, ReturnType<typeof tool>> = {
-  app_status: tool('查看版本及当前权限'),
+  app_status: tool('查看权限和暂停状态。manual 为用户主动暂停，interrupted 为用户操作打断。任一暂停都请等待，每 2 秒轮询本工具，恢复后重新读取标签页和快照'),
+  history_open: tool('在普通新标签中打开最近一次 history_list 返回的记录，传入该条 id，需浏览记录授权', {
+    id: z.number().int().positive()
+  }),
+  history_list: tool('只读查看普通浏览记录，需要用户在 AI 控制的其他授权中允许。返回的 id 可用于 history_open。按时间倒序，query 可搜索标题和网址，visitedAt 为毫秒时间戳', {
+    query: z.string().max(200).default(''), offset, limit: z.number().int().min(1).max(100).default(20)
+  }),
+  page_checkpoint: tool('保存本页检查点；传 checkpoint 验证当前状态，返回差异，不回滚或重做操作。',{...tab,checkpoint:z.string().max(60).optional()}),
+  mouse_replay: tool('按记录轨迹回放悬停移动，不重复点击或按键。先用 mouse_move 或 mouse_drag 传 record=true。',{
+    ...tab,traceId:z.string().max(60),durationMs:durationMs.default(800)}),
+  session_stats: tool('本次服务的工具计数、耗时、响应文字、图片开销和优化建议，不含请求正文'),
+  page_ready: tool('等待 DOM、网络空闲、文字或控件出现/消失、画面稳定或变化。element 用 role、label、within。', {...tab,...ready}),
+  page_locate: tool('按 role、label、within 查找控件，返回候选和可点击的 snapshot、id，不自动猜测。', {...tab,...filters}),
+  page_hit_test: tool('查询坐标对应元素及可点击父控件，返回可用元素编号和快照。',point),
+  page_diff: tool('初次调用建立基线；传 from=stateId 比较文字、控件状态和地址。仅当前标签页。',{
+    ...tab,from:z.string().max(60).optional(),mode:z.enum(['semantic','text']).default('semantic')}),
+  page_assert: tool('验证当前页面文字和控件数量，返回不匹配项。', {...tab,expect}),
+  mouse_hover: tool('悬停后仅返回新增和消失的文字以及光标形状。',{...point,...hover}),
+  mouse_probe: tool('顺序悬停多个 [x,y]，每次返回文字变化。',{...hover,points:z.array(z.tuple([axis,axis])).min(1).max(24)}),
+  browser_screenshot_region: tool('截取局部，宽高为网页区域尺寸；scale 控制输出倍率，返回 imageId 供原图坐标点击。',{
+    ...point,width:axis,height:axis,scale:z.number().min(.1).max(4).default(1),cursor:shot.cursor,grid:shot.grid,numbers:shot.numbers}),
+  browser_sequence: tool('依次执行当前标签页的普通操作。每步 action 加工具参数，支持 expect、observe。先检查全部参数，失败或打断即停，禁止嵌套、密码及后台任务。',{
+    ...tab,steps:z.array(step).min(1).max(24),stopOnError:z.literal(true).default(true),
+    returnSteps:z.array(z.number().int().min(0).max(23)).max(24).optional()}),
   browser_tabs: tool('列出所有普通标签页及当前活动页'),
+  browser_viewport: tool('读取或设置当前普通标签页显示。仅 tab 查询。zoom 为百分比。window 跟随窗口，ratio 传宽高比，fixed 传分辨率（每边 240–4096）。', {
+    ...tab,
+    mode: z.enum(['window', 'ratio', 'fixed']).optional(),
+    width: z.number().int().min(1).max(4096).optional(),
+    height: z.number().int().min(1).max(4096).optional(),
+    zoom: z.number().int().min(25).max(500).optional()
+  }),
   browser_switch: tool('切换到普通标签页', tab),
   browser_open: tool('新标签打开 HTTP 或 HTTPS 网址。相对路径需提供普通网页 tab', {
     tab: tab.tab.optional(),
-    path: z.string().max(2048)
+    path: z.string().min(1).max(2048).optional(), url:z.string().min(1).max(2048).optional()
   }),
   browser_close: tool('关闭指定的普通标签页', tab),
   browser_back: tool('后退', tab),
@@ -39,17 +101,33 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
     offset,
     limit: z.number().int().min(1).max(20).default(10)
   }),
-  page_snapshot: tool('获取页面结构、snapshot 和可操作元素编号，操作后重新读取', tab),
+  page_snapshot: tool('获取元素编号、视口 CSS 像素位置 rect、状态 state 及分组层级（group 对应 groups.id，parent 指向上级）。compact=true 仅基础字段。登录页自动精简。操作后重新读取。frames 列出内嵌页，传 frame 读取其局部快照和按钮', { ...tab, ...filters, frame: z.number().int().min(0).max(47).optional(), compact: z.boolean().default(false) }),
   page_text: tool('分页提取可见文字', { ...page, main: z.boolean().default(false) }),
   page_markdown: tool('提取 Markdown 正文', page),
   page_select: tool('提取指定元素周围的可见段落，不读取输入框的值', target),
   page_links: tool('获取页面链接，不返回查询参数', tab),
   page_images: tool('列出图片及替代文字', tab),
-  page_find: tool('搜索文字并返回位置和上下文', { ...page, query: z.string().min(1).max(200) }),
-  browser_click: tool('按 snapshot 和元素编号点击，返回 active_tab、new_tabs 与导航状态', target),
+  page_find: tool('query 单词检索，queries 批量检索，context 上下文长度，controls=true 同时返回匹配控件和新快照。', { ...page, controls:z.boolean().optional(),query: phrase.optional(), queries:queries.optional(), context:z.number().int().min(0).max(500).default(80) }),
+  browser_click: tool('按 snapshot 和元素编号点击。自动滚动。原生 select 传 option 选项编号。自定义菜单先点展开再取快照。画布可传 canvas: {x,y,unit}，percent 为画布百分比，px 为画布原始像素。', {
+    ...target, option: z.number().int().nonnegative().optional(), canvas: z.object({ x: z.number().nonnegative(), y: z.number().nonnegative(),
+      unit: z.enum(['percent', 'px']).default('percent') }).optional()
+  }),
+  mouse_move: tool('移动并悬停，按住时连续拖动。' + coords, { ...point,record:z.boolean().optional(), durationMs: durationMs.default(200) }),
+  mouse_down: tool('按住鼠标，随后用 mouse_move 和 mouse_up。空闲十秒自动松开。' + coords, { ...point, button }),
+  mouse_up: tool('移动至目标并释放已按住的按键。' + coords, point),
+  mouse_click: tool('单击、双击或长按。button 指定左、中、右键。' + coords, {
+    ...point, button, count: z.number().int().min(1).max(2).default(1), holdMs: durationMs.default(40)
+  }),
+  mouse_drag: tool('按住从 x,y 连续拖到 toX,toY 后释放。' + coords, {
+    ...point, button,record:z.boolean().optional(), toX: axis, toY: axis, durationMs: durationMs.default(450)
+  }),
+  mouse_wheel: tool('在指定位置滚动，deltaX 正值向右，deltaY 正值向下，单位为 CSS 像素。' + coords, {
+    ...point, deltaX: z.number().int().min(-10000).max(10000).default(0),
+    deltaY: z.number().int().min(-10000).max(10000).default(0)
+  }),
   browser_click_point: tool(
-    '在当前视口按 CSS 像素点按；使用截图返回的 viewport 换算坐标。不能点击嵌入框架、文件和登录控件',
-    { ...tab, x: z.number().nonnegative(), y: z.number().nonnegative() }
+    '以当前视口左上角为原点。默认 px 为 CSS 像素，unit=percent 时 x、y 为 0–100 的百分数，50,50 为中心。不能点击嵌入框架、文件和登录控件',
+    { ...tab, imageId:z.string().max(60).optional(), x: z.number().nonnegative(), y: z.number().nonnegative(), unit: z.enum(['px', 'percent']).default('px') }
   ),
   browser_type: tool('填写指定输入框。优先使用密码箱，显式密码需设 password=true 并由用户本机确认', {
     ...target,
@@ -61,12 +139,19 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
     '请求本机为当前登录页填充同源账号，不返回凭据或提交表单。安全模式由用户指定，完全授权可按序号选择，0 为最近保存',
     { ...tab, account_index: z.number().int().min(0).max(999).default(0) }
   ),
+  keyboard_press: tool('向当前普通网页发送单键或组合键，如 ["Ctrl","A"]，holdMs 为按住毫秒数。按下后等待释放。', {
+    ...chord, holdMs: z.number().int().min(0).max(60000).default(80)
+  }),
+  keyboard_down: tool('按住一个或多个键立即返回，可以继续 mouse_move、mouse_drag、mouse_click。默认 10 秒后自动释放，最多 60 秒。', {
+    ...chord, holdMs: z.number().int().min(1).max(60000).default(10000)
+  }),
+  keyboard_up: tool('释放指定按键，省略 keys 则释放本标签页全部 AI 按键。', { ...tab, keys: chord.keys.optional() }),
   browser_key: tool('向元素发送按键', {
     ...target,
     key: z.enum(['Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '])
   }),
-  browser_scroll: tool('上下滚动页面', { ...tab, pixels: z.number().int().min(-10000).max(10000) }),
-  browser_screenshot: tool('获取当前可见网页的 JPEG 截图', { ...tab, width }),
+  browser_scroll: tool('上下滚动页面。滚动内部列表时同时传 snapshot 和 scroller（快照 scrollers 中的 id），之后重新取快照', { ...tab, snapshot: target.snapshot.optional(), scroller: z.number().int().min(0).max(39).optional(), pixels: z.number().int().min(-10000).max(10000) }),
+  browser_screenshot: tool('网页 JPEG。region 局部、regions 拼图、snapshot+element 控件、centerCursor 鼠标中心、from 对比 imageId。grid 网格，numbers 编号。返回 imageId 可按图片像素点击。', { ...tab, ...shot }),
   video_list: tool('列出主页面和内嵌播放器 index 和可下载或转写的媒体 id', tab),
   video_play: tool('开始播放', video),
   video_pause: tool('暂停播放', video),
@@ -130,6 +215,70 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
       format: z.enum(['json', 'txt', 'srt']).default('json')
     }
   )
+}
+export const actions = new Set(['browser_click','browser_click_point','browser_type','browser_scroll','browser_key',
+  'mouse_move','mouse_down','mouse_up','mouse_click','mouse_drag','mouse_wheel','keyboard_press','keyboard_down','keyboard_up'])
+export const navigation = new Set(['browser_open','browser_switch','browser_back','browser_forward','browser_refresh','browser_viewport'])
+for (const name of [...actions,...navigation]) {
+  const item = tools[name]
+  const extra: z.ZodRawShape = name.startsWith('mouse_') ? {imageId:z.string().max(60).optional()} : {}
+  tools[name] = tool(item.description, {...item.schema.shape, ...extra,observe:observe.optional(),expect:expect.optional()})
+}
+export class InvalidInput extends Error {
+  constructor(public missing:string[]=[], public unknown:string[]=[], public invalid:string[]=[]) {
+    super('参数无效，请检查缺失、多余或格式错误的字段')
+  }
+}
+export function parseTool(name:string, input:unknown): Record<string,any> {
+  if (!Object.hasOwn(tools,name)) throw Error('工具不可用')
+  const result = tools[name].schema.safeParse(input ?? {})
+  if (!result.success) {
+    const err = new InvalidInput()
+    for (const issue of result.error.issues.slice(0,12)) {
+      if (issue.code === 'unrecognized_keys') err.unknown.push(...issue.keys.filter(k=>/^[a-zA-Z_]\w{0,40}$/.test(k)).slice(0,12))
+      else {
+        const field = issue.path.join('.') || 'body'
+        const value = issue.path.reduce<any>((v,k)=>v?.[k],input)
+        ;(value === undefined ? err.missing : err.invalid).push(field)
+      }
+    }
+    throw err
+  }
+  const a = result.data as Record<string,any>
+  if (a.expect && !a.expect.contains && !a.expect.notContains && !a.expect.element)
+    throw new InvalidInput([],[],['expect'])
+  if (a.expect?.count!==undefined && !a.expect.element) throw new InvalidInput(['expect.element'])
+  const o=actions.has(name)||navigation.has(name)?a.observe:a
+  if (o && ['text','text_gone'].includes(o.until??o.wait) && !o.text) throw new InvalidInput(['text'])
+  const image=name==='browser_screenshot'?a:a.observe?.screenshot
+  if(image){
+    const required:Record<string,string>={region:'region',sheet:'regions',diff:'from',element:'element'}
+    if(required[image.mode] && image[required[image.mode]]===undefined) throw new InvalidInput([required[image.mode]])
+    if(image.element!==undefined && !image.snapshot) throw new InvalidInput(['snapshot'])
+    if([image.region,image.regions,image.element,image.from,image.centerCursor||image.mode==='cursor'?true:undefined]
+      .filter(x=>x!==undefined).length>1) throw new InvalidInput([],[],['region'])
+  }
+  if ((name==='browser_open'||name==='browser_switch') && (o?.diff||o?.wait==='changed'))throw new InvalidInput([],[],['observe'])
+  if (name==='browser_open') {
+    if (!a.path && !a.url) throw new InvalidInput(['path'])
+    if (a.path && a.url && a.path!==a.url) throw new InvalidInput([],[],['url'])
+    a.path ??= a.url
+  }
+  if (name==='page_find' && !a.query && !a.queries) throw new InvalidInput(['query'])
+  if (name==='page_find' && a.controls && !a.queries) a.queries=[a.query]
+  if (name==='mouse_wheel' && !a.deltaX && !a.deltaY)throw new InvalidInput([],[],['deltaX','deltaY'])
+  if(a.imageId && a.unit==='percent')throw new InvalidInput([],[],['unit'])
+  return a
+}
+export function failure(error:unknown) {
+  if (error instanceof InvalidInput) return {error:error.message, code:'INVALID_ARGUMENT',
+    missing:error.missing,unknown:error.unknown,invalid:error.invalid,suggestion:'检查工具 inputSchema，删除多余字段并补齐必填项'}
+  const msg = error instanceof Error && /^[\u4e00-\u9fff，。 ]+$/.test(error.message)
+    ? error.message : '操作未完成，请检查授权、页面及参数'
+  const code = /暂停|打断/.test(msg) ? 'PAUSED' : /超时/.test(msg) ? 'TIMEOUT' : /授权|保护|禁止/.test(msg)
+    ? 'DENIED' : /快照|变化|失效/.test(msg) ? 'STALE_STATE' : /坐标/.test(msg) ? 'INVALID_POINT' : 'OPERATION_FAILED'
+  return {code,error:msg,suggestion:code==='PAUSED'?'轮询 app_status':code==='INVALID_POINT'?'使用 page_hit_test 确认目标':
+    code==='STALE_STATE'?'重新读取 page_snapshot':code==='TIMEOUT'?'使用 page_ready 检查状态':undefined}
 }
 export const catalog = Object.entries(tools).map(([name, { description, inputSchema }]) => ({
   name,

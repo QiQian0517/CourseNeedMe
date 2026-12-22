@@ -5,10 +5,10 @@ import type { SidebarView } from '@shared/types'
 import { activeDownloads, activeTranscriptions, setSidebarOpen, setView, store } from '../store'
 
 const ITEMS: ReadonlyArray<{ id: SidebarView; icon: string; label: string }> = [
+  { id: 'ai', icon: '', label: 'AI 控制' },
   { id: 'videos', icon: 'fa-photo-film', label: '当前页面视频' },
   { id: 'downloads', icon: 'fa-download', label: '下载任务' },
   { id: 'transcribe', icon: 'fa-closed-captioning', label: '转写' },
-  { id: 'ai', icon: '', label: 'AI 控制' },
   { id: 'settings', icon: 'fa-gear', label: '设置' }
 ]
 

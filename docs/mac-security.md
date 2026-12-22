@@ -2,7 +2,7 @@
 
 [返回安装与使用](../README.md#安装与使用) · [前往 GitHub Releases](https://github.com/QiQian0517/CourseNeedMe/releases)
 
-如果 Mac 提示 Apple 无法验证 CourseNeedMe 是否包含恶意软件，请先核对下载来源。v2.0.0 使用临时签名，未经 Apple 公证，因此即使安装包完整，首次启动也可能被拦截。以下步骤适用于 Apple 芯片和 Intel Mac。
+如果 Mac 提示 Apple 无法验证 CourseNeedMe 是否包含恶意软件，请先核对下载来源。v2.1.0 使用临时签名，未经 Apple 公证，因此即使安装包完整，首次启动也可能被拦截。以下步骤适用于 Apple 芯片和 Intel Mac。
 
 > [!WARNING]
 > 如果系统明确提示应用**已损坏**、**将损坏电脑**或**检测到恶意软件**，请停止操作，不要点「仍要打开」。如果校验值不一致，也请删除该安装包并从发布页重新下载。

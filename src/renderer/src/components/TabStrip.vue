@@ -6,6 +6,40 @@ import { store } from '../store'
 const api = window.api
 const brokenFavicons = ref(new Set<string>())
 
+const dragging = ref<number | null>(null)
+const destination = ref<number | null>(null)
+
+function startDrag(event: DragEvent, id: number): void {
+  if (!event.dataTransfer) return
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('application/x-courseneedme-tab', String(id))
+  dragging.value = id
+}
+
+function dragOver(event: DragEvent, id: number): void {
+  if (dragging.value === null) return
+  event.preventDefault()
+  destination.value = id
+}
+
+function endDrag(): void {
+  dragging.value = destination.value = null
+}
+
+function dropTab(event: DragEvent, id: number): void {
+  if (dragging.value === null) return
+  event.preventDefault()
+  api.send('tabs.move', dragging.value, id)
+  endDrag()
+}
+
+function revealTab(event: TransitionEvent): void {
+  const tab = event.currentTarget as HTMLElement
+  if (event.propertyName === 'flex-basis' && tab.offsetWidth === 240 && dragging.value === null) {
+    tab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }
+}
+
 function tooltip(tab: TabInfo): string {
   return tab.isHome ? '新建标签页' : `${tab.title || tab.url || '未命名'}\n${tab.url}`
 }
@@ -22,25 +56,36 @@ function onStripDoubleClick(event: MouseEvent): void {
 </script>
 
 <template>
-  <div class="tab-strip" @dblclick="onStripDoubleClick">
+  <div class="tab-strip" :class="{ dragging: dragging !== null }" @dblclick="onStripDoubleClick">
     <div
       v-for="tab in store.tabs.tabs"
       :key="tab.id"
+      :data-tab-id="tab.id"
+      :data-ai-history="tab.historyPage === 'ai'"
       class="tab"
       :class="{ active: tab.id === store.tabs.activeTabId, incognito: tab.incognito }"
       :title="tooltip(tab)"
+      draggable="true"
+      :data-moving="dragging === tab.id"
+      :data-target="destination === tab.id && dragging !== tab.id"
+      @dragstart="startDrag($event, tab.id)"
+      @dragover="dragOver($event, tab.id)"
+      @drop="dropTab($event, tab.id)"
+      @dragend="endDrag"
+      @transitionend.self="revealTab"
       @click="api.send('tabs.activate', tab.id)"
       @auxclick.middle.prevent="api.send('tabs.close', tab.id)"
     >
       <span class="tab-icon">
-        <i v-if="tab.incognito" class="fa-solid fa-user-secret"></i>
+        <i v-if="tab.historyPage" class="fa-solid fa-clock-rotate-left"></i>
+        <i v-else-if="tab.incognito" class="fa-solid fa-user-secret"></i>
         <i v-else-if="tab.isLoading" class="fa-solid fa-spinner spin"></i>
         <img v-else-if="tab.isHome" src="/CourseNeedMe.svg" alt="" />
         <img v-else-if="tab.favicon && !brokenFavicons.has(tab.favicon)" :src="tab.favicon" alt="" @error="onFaviconError(tab)" />
         <i v-else class="fa-solid fa-globe"></i>
       </span>
       <span class="tab-title">{{ tab.isHome ? '新建标签页' : tab.title || tab.url || '未命名' }}</span>
-      <button class="tab-close" title="关闭标签页 (Ctrl+W)" @click.stop="api.send('tabs.close', tab.id)">
+      <button class="tab-close" draggable="true" @dragstart.stop.prevent title="关闭标签页 (Ctrl+W)" @click.stop="api.send('tabs.close', tab.id)">
         <i class="fa-solid fa-xmark"></i>
       </button>
     </div>
@@ -77,18 +122,37 @@ function onStripDoubleClick(event: MouseEvent): void {
 .tab {
   display: flex;
   align-items: center;
-  flex: 1 1 0;
-  min-width: 76px;
+  flex: 1 0 54px;
+  container-type: inline-size;
+  min-width: 54px;
   max-width: 240px;
   height: 100%;
-  padding: 0 4px 0 10px;
+  padding: 0 4px;
   border-radius: 9px 9px 0 0;
   cursor: default;
+  --slide: 300ms cubic-bezier(0.35, 0, 0.2, 1);
+  transition: flex-basis var(--slide), flex-grow var(--slide), background-color 160ms;
 }
 
-.tab:hover {
+.tab-strip:not(.dragging) .tab:hover,
+.tab[data-moving="true"] {
+  flex: 0 0 240px;
   background: var(--hover);
 }
+
+.tab[data-moving="true"] {
+  opacity: 0.55;
+}
+
+.tab[data-target="true"] {
+  outline: 2px solid var(--chrome-fg);
+  outline-offset: -2px;
+}
+
+.tab-icon {
+  pointer-events: none;
+}
+
 
 .tab.active {
   background: var(--toolbar-bg);
@@ -102,7 +166,8 @@ function onStripDoubleClick(event: MouseEvent): void {
   flex: none;
   width: 16px;
   height: 16px;
-  margin-right: 7px;
+  margin: 0 7px 0 6px;
+  transition: margin 160ms ease;
   color: var(--text-2);
   font-size: 13px;
 }
@@ -119,9 +184,9 @@ function onStripDoubleClick(event: MouseEvent): void {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12.5px;
+  transition: opacity 150ms ease;
 }
 
-/* 关闭按钮平时隐形，悬停或标签激活时出现；标签太窄时只留图标。 */
 .tab-close {
   display: flex;
   align-items: center;
@@ -135,13 +200,11 @@ function onStripDoubleClick(event: MouseEvent): void {
   font-size: 11px;
   opacity: 0;
   visibility: hidden;
-  transition:
-    opacity 0.12s,
-    background-color 0.12s;
+  transition: opacity 150ms ease, visibility 150ms, background-color 120ms;
 }
 
-.tab:hover .tab-close,
-.tab.active .tab-close {
+.tab[data-ai-history="true"].ai-closing .tab-close,
+.tab:hover .tab-close {
   opacity: 1;
   visibility: visible;
 }
@@ -151,27 +214,13 @@ function onStripDoubleClick(event: MouseEvent): void {
   color: var(--text);
 }
 
-@media (max-width: 1100px) {
-  .tab {
-    min-width: 40px;
-    padding-left: 0;
-  }
-
-  .tab-title,
-  .tab-close {
+@container (max-width: 70px) {
+  .tab-title {
     display: none;
-  }
-
-  .tab.active .tab-title {
-    display: block;
   }
 
   .tab-icon {
     margin: 0 auto;
-  }
-
-  .tab.active .tab-icon {
-    margin-right: 7px;
   }
 }
 

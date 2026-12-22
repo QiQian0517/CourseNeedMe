@@ -123,7 +123,7 @@ export class Passwords {
         }
         if (anchor.top < bounds.y || anchor.top > bounds.y + bounds.height) return null
         const choice = await new Promise<Choice | null>(resolve => {
-          this.closePicker = showChooser(win, anchor, origin, accounts, async () => {
+          this.closePicker = showChooser(() => this.browser.onUserInput?.(), win, anchor, origin, accounts, async () => {
             if (!valid()) throw new Error('页面已改变')
             await requireEncryption()
             if (!valid()) throw new Error('页面已改变')
@@ -215,9 +215,34 @@ export class Passwords {
           PRAGMA user_version=1;
           COMMIT;`)
       }
+      db.exec(`CREATE TABLE IF NOT EXISTS ai_grant (
+        slot INTEGER PRIMARY KEY CHECK(slot=1), mode TEXT NOT NULL, origin TEXT, account INTEGER
+      );
+      CREATE TRIGGER IF NOT EXISTS remove_ai_grant AFTER DELETE ON logins
+      BEGIN DELETE FROM ai_grant WHERE account=OLD.id; END;`)
       this.db = db
     }
     return this.db
+  }
+
+  readGrant() {
+    if (!this.enabled) return null
+    const row = this.database().prepare('SELECT * FROM ai_grant WHERE slot=1').get()
+    if (row?.mode === 'full') return 'full' as const
+    if (row?.mode === 'site' && typeof row.origin === 'string' && typeof row.account === 'number')
+      return { origin: row.origin, account: row.account }
+    return null
+  }
+
+  saveGrant(grant: 'full' | {origin: string; account: number} | null) {
+    if (!grant) {
+      this.database().exec('DELETE FROM ai_grant')
+      return
+    }
+    if (!this.enabled) throw Error('请先开启密码管理')
+    const stmt = this.database().prepare('INSERT OR REPLACE INTO ai_grant VALUES(1,?,?,?)')
+    if (grant === 'full') stmt.run('full', null, null)
+    else stmt.run('site', grant.origin, grant.account)
   }
 
   private origin(wc?: WebContents): string | null {

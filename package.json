@@ -1,6 +1,6 @@
 {
   "name": "courseneedme",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "桌面视频下载浏览器与本地语音转写工具",
   "main": "./out/main/index.js",
   "private": true,

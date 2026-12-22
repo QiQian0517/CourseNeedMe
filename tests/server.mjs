@@ -383,7 +383,14 @@ export async function startTestServer() {
       case '/session':
         return html('已登录', '<h1>欢迎回来</h1><a href="/logout">退出登录</a>')
       case '/fixtures/ai.html':
-        return html('本机课程样例', `<main><h1>课程样例</h1><p>第一节 运动与画面</p>
+        return html('本机课程样例', `<main><div style="position:fixed;top:0;left:0;width:100%;height:10vh;z-index:10;cursor:pointer"
+          onpointermove="document.getElementById('movement').textContent=(event.buttons?'drag ':'hover ')+Math.round(event.clientX)+','+Math.round(event.clientY)"
+          onwheel="event.preventDefault();this.textContent='wheel '+Math.sign(event.deltaX)+','+Math.sign(event.deltaY)"
+          oncontextmenu="event.preventDefault();this.textContent='right click'"
+          ondblclick="this.textContent='double click'"
+          onpointerdown="this.dataset.at=Date.now()"
+          onpointerup="this.dataset.held=Date.now()-Number(this.dataset.at)"
+          onclick="this.textContent=Number(this.dataset.held)>300?'long press':'hit '+event.clientX+','+event.clientY"></div><h1>课程样例</h1><span id="movement" style="position:fixed;right:0;top:1px;pointer-events:none"></span><p>第一节 运动与画面</p>
           <input placeholder="课程名"><button onclick="document.querySelector('p').textContent='已选择 '+document.querySelector('input').value">选择课程</button>
           <video width="560" muted preload="auto" src="${b}/media/sample.mp4"></video>
           <a href="${b}/asr/lecture-faststart.mp4">课堂录音</a>
@@ -391,7 +398,27 @@ export async function startTestServer() {
           <table><tr><th>课程</th><th>操作</th></tr>
           <tr><td>历史课</td><td><a href="/fixtures/links.html">观看</a></td></tr>
           <tr><td>新课程</td><td><a target="_blank" href="/fixtures/empty.html">观看</a></td></tr></table>
-          <iframe width="420" height="260" src="${b}/fixtures/ai-player.html"></iframe></main>`)
+          <iframe width="420" height="260" src="${b}/fixtures/ai-player.html"></iframe>
+          <section><h2>课程列表</h2>
+          <article><h3>音乐</h3><button disabled>进入</button></article>
+          <article><h3>绘画</h3><button aria-expanded="false" onclick="this.setAttribute('aria-expanded','true')">进入</button></article>
+          </section>
+          <div style="height:120vh"></div>
+          <div aria-label="内层列表" style="height:135px;overflow:auto">
+            <div style="height:600px"></div>
+            <details><summary>展开选项</summary>
+              <select aria-label="学期"><option>秋季</option><option>春季</option></select>
+              <button onclick="this.textContent='内层已点击'">内层操作</button>
+            </details>
+          </div>
+          <div style="position:relative;width:120px"><button>被遮挡</button><div style="position:absolute;inset:0;background:white"></div></div>
+          <div onclick="this.textContent='div OK'">div test</div>
+          <div id="shadow-host"></div>
+          <script>document.getElementById('shadow-host').attachShadow({mode:'open'}).innerHTML =
+            '<button onclick="this.textContent=\\'shadow OK\\'">shadow test</button>'</script>
+          <canvas aria-label="canvas test" width="400" height="200" style="width:200px;height:100px"
+            onclick="this.setAttribute('aria-label','canvas '+event.offsetX+','+event.offsetY)"></canvas>
+          </main>`)
       case '/fixtures/login.html':
         return html('本地登录测试', `<form method="post" action="/session">
           <input id="account" autocomplete="username">
@@ -587,7 +614,7 @@ export async function startTestServer() {
     if (media) return serveMedia(req, res, media[0], req.url, media[1])
     if (path === '/media/poster.png') return send(req, res, poster, { type: MIME['.png'], headers: CORS })
     if(path==='/fixtures/ai-player.html'){
-      return send(req,res,Buffer.from(page('embedded','<video width="390" preload="auto" muted src="/media/sample.mp4?iframe=ai"></video>')),{type:MIME['.html']})
+      return send(req,res,Buffer.from(page('embedded','<video width="390" preload="auto" muted src="/media/sample.mp4?iframe=ai"></video><button onclick="this.textContent=123">frame test</button>')),{type:MIME['.html']})
     }
     if (path === '/fixtures/frame.html') {
       // preload="none"：浏览器不会请求这个视频，只能靠注入脚本读 DOM 才能发现它。

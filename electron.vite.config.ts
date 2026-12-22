@@ -9,6 +9,15 @@ export default defineConfig({
   // 这样 sandbox: true 的渲染进程才能加载 preload。
   main: {},
   preload: {
+    // Sandboxed preloads cannot require a shared chunk from disk.
+    plugins: [{
+      name: 'inline-preload-input',
+      enforce: 'pre',
+      resolveId(id, importer) {
+        if (id === './userInput' && importer)
+          return src('src/preload/userInput.ts') + '?entry=' + importer.split('/').pop()
+      }
+    }],
     build: {
       rollupOptions: {
         input: {

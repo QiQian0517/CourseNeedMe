@@ -19,6 +19,7 @@ export interface HistoryEntry {
 }
 
 export interface TabInfo {
+  historyPage?: 'user' | 'ai'
   incognito: boolean
   id: number
   url: string
@@ -287,15 +288,20 @@ export interface ManualPassword {
   confirmAny: boolean
 }
 export interface AiState {
+  pauseReason: 'manual' | 'interrupted' | null
+  pauseUntil: number
   tokens?:{encoding:string;source:number;returned:number}
   url: string
   prompt: string
+  historyAllowed: boolean
+  vaultOrigin: string | null
   fullVault: boolean
   oneTimeTab: number | null
   last: string
   recent: string[]
+  stats?: { calls:number; failed:number; ms:number; chars:number; images:number; imageBytes:number; pixels:number; tokens:number; started:number; manual:number; interrupted:number }
 }
-export type AiAction = 'start' | 'stop' | 'vault' | 'fullVault' | 'resetVault'
+export type AiAction = 'pause' | 'resume' | 'allowHistory' | 'denyHistory' | 'start' | 'stop' | 'vault' | 'siteVault' | 'fullVault' | 'resetVault'
 export interface InvokeApi {
   'ai.state': { args: []; result: AiState }
   'ai.change': { args: [action: AiAction, id?: number, value?: number]; result: AiState }
@@ -349,8 +355,11 @@ export interface InvokeApi {
 
 /** 渲染进程 → 主进程，单向通知（ipcRenderer.send）。 */
 export interface SendApi {
+  'history.toggle': []
+  'history.visit': [id: number]
   'tabs.private': []
   'tabs.create': [url?: string]
+  'tabs.move': [id: number, target: number]
   'tabs.close': [id: number]
   'tabs.activate': [id: number]
   'nav.go': [input: string]
@@ -360,6 +369,7 @@ export interface SendApi {
   'nav.stop': []
   'nav.home': []
   'view.setSlotRect': [rect: Rect]
+  'view.menu': []
   'view.focus': []
   'videos.rescan': []
 }
@@ -373,11 +383,13 @@ export interface EventApi {
   settings: Settings
   ffmpeg: FfmpegInfo
   'focus-address': undefined
+  'ai-address': { id: number; url: string } | null
   decoderProgress: { status: string; received: number; total: number }
   'target-url': string
   toast: ToastPayload
   'password-offer': { id: string; origin: string; saved: boolean; username: string } | null
   'password-changed': undefined
+  'history-preview': { tab: number; query: string; items: HistoryEntry[]; offset: number; hasMore: boolean }
   'history-changed': undefined
   'show-view': SidebarView
   transcribe: TranscribeState

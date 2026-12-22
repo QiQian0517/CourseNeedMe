@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import type { HistoryEntry } from '@shared/types'
-import { activeTab, setView, store, toast, updateSettings } from '../store'
+import { activeTab, store, toast, updateSettings } from '../store'
 
 const api = window.api
 const inputEl = ref<HTMLInputElement | null>(null)
@@ -9,6 +9,9 @@ const draft = ref('')
 const focused = ref(false)
 
 const tab = activeTab
+const aiAddress = ref<{ id: number; url: string } | null>(null)
+onUnmounted(api.on('ai-address', value => { aiAddress.value = value }))
+const typingUrl = computed(() => aiAddress.value?.id === tab.value?.id ? aiAddress.value?.url : undefined)
 const siteLogin = ref<{ origin: string; saved: boolean } | null>(null)
 const panel = ref(false)
 const username = ref('')
@@ -120,6 +123,7 @@ function choose(url: string): void {
 /** 地址栏显示的内容；新标签页留空，只显示占位文字。 */
 const displayUrl = computed(() => {
   const current = tab.value
+  if (current?.historyPage) return 'courseneedme://history'
   return current && !current.isHome ? current.url : ''
 })
 
@@ -213,7 +217,7 @@ const site = computed((): { icon: string; title: string; insecure: boolean } => 
       <i class="fa-solid fa-house"></i>
     </button>
 
-    <form class="omnibox" :class="{ focused }" @submit.prevent="submit">
+    <form class="omnibox" :class="{ focused: focused || typingUrl }" @submit.prevent="submit">
       <span v-if="tab?.incognito" class="private-label" title="不保存浏览记录，关闭所有无痕页后清除该会话的站点数据。下载和导出的文件会保留。">无痕</span>
       <button v-if="siteLogin" type="button" class="icon-btn login-key" :class="{ saved: siteLogin.saved }"
         :title="siteLogin.saved ? '添加或更新账号' : '记住密码'" :aria-expanded="panel"
@@ -222,6 +226,7 @@ const site = computed((): { icon: string; title: string; insecure: boolean } => 
       </button>
       <i class="fa-solid site-icon" :class="[site.icon, { insecure: site.insecure }]" :title="site.title"></i>
       <input
+        v-show="!typingUrl"
         ref="inputEl"
         v-model="draft"
         class="omnibox-input"
@@ -240,12 +245,17 @@ const site = computed((): { icon: string; title: string; insecure: boolean } => 
         @input="suggest"
         @keydown="onKey"
       />
+      <span v-if="typingUrl" class="ai-address" dir="ltr">{{ typingUrl }}</span>
     </form>
     <button type="button" class="icon-btn open-history" title="浏览记录 (Ctrl+H)" aria-label="浏览记录"
-      :aria-pressed="store.sidebarOpen && store.view === 'history'" @click="setView('history')">
+      :aria-pressed="!!tab?.historyPage" @click="api.send('history.toggle')">
       <i class="fa-solid fa-clock-rotate-left"></i>
     </button>
 
+    <button type="button" class="icon-btn viewport-menu" :disabled="!!tab?.historyPage" aria-label="页面显示设置" title="页面缩放、比例与分辨率"
+      aria-haspopup="menu" @click="api.send('view.menu')">
+      <i class="fa-solid fa-ellipsis-vertical"></i>
+    </button>
     <i v-if="tab?.isLoading" class="loading-bar"></i>
   </div>
   <form v-if="panel && siteLogin" class="login-panel" autocomplete="off" @submit.prevent="saveLogin()" @keydown.esc.prevent="closeLogin">
@@ -382,6 +392,19 @@ const site = computed((): { icon: string; title: string; insecure: boolean } => 
   font-size: 13.5px;
 }
 
+.ai-address {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 13.5px;
+  animation: reveal-address 380ms steps(24) both;
+}
+@keyframes reveal-address {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+
 .omnibox-input::placeholder {
   color: var(--text-3);
 }
@@ -405,5 +428,13 @@ const site = computed((): { icon: string; title: string; insecure: boolean } => 
   border-radius: 2px;
   background: var(--accent);
   animation: slide 1.1s ease-in-out infinite;
+}
+@container (max-width: 520px) {
+  .toolbar { padding: 0 4px; gap: 0; }
+  .toolbar > .icon-btn { width: 26px; flex: none; }
+  .omnibox { margin-left: 2px; padding: 0 5px; }
+  .open-history { margin-left: 2px; }
+  .private-label { padding: 2px 4px; }
+  #address-suggestions { padding-left: 8px; }
 }
 </style>

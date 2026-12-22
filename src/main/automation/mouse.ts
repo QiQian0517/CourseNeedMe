@@ -1,0 +1,169 @@
+import type { MouseInputEvent, WebContents } from 'electron'
+import type { Browser } from '../browser'
+import { setTimeout as wait } from 'node:timers/promises'
+
+type Point = { x: number; y: number }
+type Button = NonNullable<MouseInputEvent['button']>
+type Echo = Point & { type: string; wc: WebContents; until: number }
+
+export class AiMouse {
+  private echoes: Echo[] = []
+  private held?: { wc: WebContents; button: Button; point: Point; count: number; scale: number }
+  private timer?: ReturnType<typeof setTimeout>
+
+  constructor(private browser: Browser) {
+    browser.isAiMouse = (wc, event) => {
+      const index = this.echoes.findIndex(e => e.wc === wc && e.type === event.type &&
+        e.until >= Date.now() && Math.abs(e.x - event.x) <= 2 && Math.abs(e.y - event.y) <= 2)
+      if (index < 0) return false
+      this.echoes.splice(index, 1)
+      return true
+    }
+  }
+
+  private expect(wc: WebContents, type: string, point: Point) {
+    const now = Date.now()
+    this.echoes = this.echoes.filter(e => e.until >= now)
+    this.echoes.push({wc, type, ...point, until: now + 500})
+  }
+
+  release(only?: WebContents, cancel = true) {
+    const h = this.held
+    if (!h || (only && only !== h.wc)) return
+    this.held = undefined
+    if (cancel) this.browser.aiPointer.action('AI', 0)
+    clearTimeout(this.timer)
+    if (h.wc.isDestroyed()) return
+    // Release outside the content on interruption to avoid activating a pressed control.
+    const p = cancel ? {x: -10, y: -10} : h.point
+    if (h.button === 'right') this.expect(h.wc, 'contextmenu', p)
+    this.browser.sendAiInput(h.wc, {type: 'mouseUp', button: h.button, clickCount: h.count, ...p})
+  }
+
+  async run(wc: WebContents, name: string, a: Record<string, any>, check: () => void,
+    execute: (op: string, args: Record<string, any>) => Promise<any>) {
+    try {
+      return await this.perform(wc, name, a, check, execute)
+    } catch (error) {
+      this.release()
+      throw error
+    }
+  }
+
+  private async perform(wc: WebContents, name: string, a: Record<string, any>, check: () => void,
+    execute: (op: string, args: Record<string, any>) => Promise<any>) {
+    const tab = this.browser.activeTab!
+    const win = this.browser.window!
+    const bounds = tab.view.getBounds()
+    const scale = tab.fit * wc.getZoomFactor()
+    const size = await execute('browser_screenshot', {})
+    if (!size) throw Error('登录页禁止鼠标操作')
+    const validate = () => {
+      check()
+      const current = tab.view.getBounds()
+      if (current.width !== bounds.width || current.height !== bounds.height || scale !== tab.fit * wc.getZoomFactor())
+        throw Error('视口已变化')
+    }
+    const resolve = (x: number, y: number) => {
+      const axis = (v: number, max: number) => {
+        if (a.unit === 'percent' ? v > 100 : v >= max) throw Error('鼠标坐标超出视口')
+        return a.unit === 'percent' ? Math.min(max - 1, Math.floor(v * max / 100)) : Math.floor(v)
+      }
+      return { x: axis(x, size.width), y: axis(y, size.height) }
+    }
+    const device = (p: Point) => ({
+      x: Math.min(bounds.width - 1, Math.round(p.x * scale)),
+      y: Math.min(bounds.height - 1, Math.round(p.y * scale))
+    })
+    const safe = async (p: Point) => {
+      validate()
+      await execute('browser_click_point', {...p, preview: true, mouse: true})
+      validate()
+    }
+    const point = resolve(a.x, a.y)
+    const end = name === 'mouse_drag' ? resolve(a.toX, a.toY) : point
+    if (this.held && (this.held.wc !== wc || this.held.scale !== scale ||
+      !['mouse_up','mouse_move'].includes(name))) throw Error('请先释放鼠标')
+    if (name === 'mouse_up' && !this.held) throw Error('鼠标未按下')
+    if (name === 'mouse_wheel' && !a.deltaX && !a.deltaY) throw Error('请指定滚动距离')
+    clearTimeout(this.timer)
+    const pointer = this.browser.aiPointer
+    const path:Point[]=[]
+    if(a.record && name==='mouse_drag')path.push(point)
+    const move = async (from: Point, to: Point, duration: number) => {
+      const held = this.held
+      const start = Date.now()
+      do {
+        const fraction = duration ? Math.min(1, (Date.now() - start) / duration) : 1
+        const p = { x: Math.round(from.x + (to.x - from.x) * fraction),
+          y: Math.round(from.y + (to.y - from.y) * fraction) }
+        if (held || fraction === 1) await safe(p)
+        validate()
+        if (held !== this.held) throw Error('鼠标操作已取消')
+        const physical = device(p)
+        if(a.record && (name==='mouse_move'||held))path.push(p)
+        if (held) {
+          this.expect(wc, 'pointermove', p)
+          held.point = physical
+        }
+        this.browser.sendAiInput(wc, {type: 'mouseMove', ...physical, button: held?.button,
+          modifiers: held ? [`${held.button}buttondown`] : []})
+        await pointer.show(win, bounds, {...p, width: 0, height: 0}, scale, false, false, false, true)
+        if (fraction === 1) break
+        await wait(16)
+      } while (true)
+    }
+    const side = (button: Button) => button === 'left' ? '左' : button === 'right' ? '右' : '中'
+    const down = async (count: number) => {
+      await safe(point)
+      const button: Button = a.button
+      const label = name === 'mouse_down' ? (button === 'middle' ? '按下滚轮' : side(button) + '键按下')
+        : name === 'mouse_drag' ? side(button) + '键拖动'
+        : button === 'middle' ? (a.count === 2 ? '滚轮双击' : a.holdMs >= 350 ? '滚轮长按' : '按下滚轮')
+        : side(button) + (a.count === 2 ? '双击' : a.holdMs >= 350 ? '长按' : '击')
+      pointer.action(label, name === 'mouse_down' ? 0 : (a.durationMs ?? a.holdMs) + 700)
+      this.held = { wc, button, point: device(point), count, scale }
+      this.expect(wc, 'pointerdown', point)
+      if (button === 'right') this.expect(wc, 'contextmenu', device(point))
+      this.browser.sendAiInput(wc, { type: 'mouseDown', ...device(point), button, clickCount: count,
+        modifiers: [`${button}buttondown`] })
+      void pointer.show(win, bounds, {...point, width: 0, height: 0}, scale, false).catch(() => {})
+    }
+    await safe(point)
+    const current = this.held
+      ? {x: Math.round(this.held.point.x / scale), y: Math.round(this.held.point.y / scale)}
+      : pointer.coordinates(size.width, size.height) ?? point
+    if (this.held && name === 'mouse_move') pointer.action(side(this.held.button) + '键拖动', 0)
+    if (!this.held || current.x !== point.x || current.y !== point.y)
+      await move(current, point, name === 'mouse_move' ? a.durationMs : 145)
+    validate()
+    if (name === 'mouse_wheel') {
+      const direction = (a.deltaY ? (a.deltaY > 0 ? '下' : '上') : '') + (a.deltaX ? (a.deltaX > 0 ? '右' : '左') : '')
+      pointer.action('向' + direction + '滚动')
+      this.expect(wc, 'wheel', point)
+      this.browser.sendAiInput(wc, {type: 'mouseWheel', ...device(point), deltaX: -a.deltaX * scale,
+        deltaY: -a.deltaY * scale, canScroll: true, hasPreciseScrollingDeltas: true})
+      await wait(100)
+    } else if (name === 'mouse_up') {
+      pointer.action(side(this.held!.button) + '键松开')
+      this.release(wc, false)
+    }
+    else if (name === 'mouse_down') await down(1)
+    else if (name === 'mouse_drag') {
+      await down(1)
+      await move(point, end, a.durationMs)
+      validate()
+      this.release(wc, false)
+    } else if (name === 'mouse_click') {
+      for (let i = 1; i <= a.count; i++) {
+        await down(i)
+        await wait(a.holdMs)
+        validate()
+        this.release(wc, false)
+        if (i < a.count) await wait(55)
+      }
+    }
+    if (this.held) this.timer = setTimeout(() => this.release(), 10000)
+    return {ok: true, ...end, pressed: this.held?.button ?? null, path:a.record?path:undefined}
+  }
+}

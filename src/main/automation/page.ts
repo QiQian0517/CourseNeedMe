@@ -11,14 +11,79 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       .trim()
       .slice(0, 100)
   const visible = (el: HTMLElement) => el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
-  const controls = () =>
-    [
-      ...document.querySelectorAll<HTMLElement>(
-        'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[contenteditable=true],video'
-      )
-    ]
-      .filter(visible)
-      .slice(0, 500)
+  // Walk through shadow hosts as well as ordinary scrolling containers.
+  const parentOf = (el: HTMLElement): HTMLElement | null => {
+    const root = el.getRootNode()
+    return el.parentElement ?? (root instanceof ShadowRoot ? root.host as HTMLElement : null)
+  }
+  const clipped = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect()
+    let left = Math.max(0, r.left), right = Math.min(innerWidth, r.right)
+    let top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom)
+    for (let p = parentOf(el); p && p !== document.documentElement; p = parentOf(p)) {
+      const css = getComputedStyle(p)
+      if (css.display === 'contents' || css.display === 'inline') continue
+      const b = p.getBoundingClientRect()
+      if (css.overflowX !== 'visible') {
+        left = Math.max(left, b.left)
+        right = Math.min(right, b.right)
+      }
+      if (css.overflowY !== 'visible') {
+        top = Math.max(top, b.top)
+        bottom = Math.min(bottom, b.bottom)
+      }
+    }
+    return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) }
+  }
+  const hit = (el: HTMLElement, x: number, y: number) => {
+    let node: Element = el
+    for (;;) {
+      const root = node.getRootNode() as Document | ShadowRoot
+      if (!node.contains(root.elementFromPoint(x, y))) return false
+      if (!(root instanceof ShadowRoot)) return true
+      node = root.host
+    }
+  }
+  const settle = async (el: HTMLElement) => {
+    let last = '', stable = 0
+    for (let i = 0; i < 48; i++) {
+      await new Promise(resolve => setTimeout(resolve, 32))
+      if (!el.isConnected) throw Error('滚动后元素已更新，请重新获取快照')
+      const r = el.getBoundingClientRect()
+      const key = [r.x, r.y, r.width, r.height, el.scrollTop, el.scrollLeft].join(',')
+      stable = key === last ? stable + 1 : 0
+      if (stable >= 3) return
+      last = key
+    }
+    throw Error('滚动尚未稳定，请重新获取快照')
+  }
+  const reveal = async (el: HTMLElement) => {
+    const r = el.getBoundingClientRect()
+    const c = clipped(el)
+    if (c.width + 1 < r.width || c.height + 1 < r.height ||
+        !hit(el, r.x + r.width / 2, r.y + r.height / 2)) {
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+      await settle(el)
+    }
+  }
+  const roots: (Document | ShadowRoot)[] = [document]
+  if (['page_snapshot', 'page_tables', 'page_hit_test', 'inspect', 'stamp', 'keyboard_target', 'safe_view', 'browser_screenshot', 'browser_click', 'browser_click_point', 'browser_scroll', 'frame_rect'].includes(name)) {
+    for (const root of roots) {
+      for (const host of root.querySelectorAll('*')) if (host.shadowRoot) roots.push(host.shadowRoot)
+    }
+  }
+  const controls = () => {
+    const result: HTMLElement[] = []
+    for (const root of roots) {
+      for (const el of root.querySelectorAll<HTMLElement>(
+        'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[contenteditable=true],video,div[onclick],span[onclick],canvas,summary,[role=option],[role=menuitem],[role=combobox],[role=tab],[aria-expanded]'
+      )) {
+        if (visible(el)) result.push(el)
+        if (result.length >= 500) return result
+      }
+    }
+    return result
+  }
   const clean = (url: string) => {
     try {
       const u = new URL(url)
@@ -29,7 +94,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
   }
   const state = globalThis as any
   const secretPage = () =>
-    state.vaultProtected || !!document.querySelector('input[type=password],input[autocomplete=one-time-code]')
+    state.vaultProtected || roots.some(root => root.querySelector('input[type=password],input[autocomplete=one-time-code]'))
   // 填入后屏蔽表单所在文档的可读内容；登录跳转会创建新的隔离世界。
   if (
     state.vaultProtected &&
@@ -42,6 +107,17 @@ export async function pageCommand(origin: string, name: string, a: Record<string
   }
   if (state.vaultProtected && !['page_snapshot', 'browser_click', 'vault_ready'].includes(name))
     throw Error('登录表单已保护')
+  if (window !== window.top && ['page_snapshot', 'browser_click'].includes(name) && secretPage())
+    throw Error('不支持内嵌登录表单')
+  if (name === 'keyboard_target') {
+    let el = document.activeElement
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement
+    if (secretPage() || el?.closest('iframe,object,embed,input[type=file],[autocomplete*=cc-]'))
+      throw Error('此页面不允许键盘操作')
+    if (!(el instanceof HTMLElement) || el === document.body || el === document.documentElement) return null
+    const r = clipped(el)
+    return r.width && r.height ? r : null
+  }
   if (name === 'safe_view') return !secretPage()
   if (name === 'tabs_find') {
     if (secretPage()) return null
@@ -54,17 +130,28 @@ export async function pageCommand(origin: string, name: string, a: Record<string
   }
   if (name === 'frame_rect') {
     if (secretPage()) throw Error('登录页禁止截屏')
-    const item = [...document.querySelectorAll('iframe,frame')].find(
+    const item = roots.flatMap(root => [...root.querySelectorAll('iframe,frame')]).find(
       (el) => (el as HTMLIFrameElement).contentWindow === window.frames[a.child]
     ) as HTMLIFrameElement | undefined
     if (!item || !visible(item)) throw Error('内嵌播放器不可见')
-    item.scrollIntoView({ block: 'center', inline: 'center' })
-    await new Promise((r) => setTimeout(r, 60))
+    if (a.control) await reveal(item)
+    else {
+      item.scrollIntoView({ block: 'center', inline: 'center' })
+      await new Promise((r) => setTimeout(r, 60))
+    }
     const box = item.getBoundingClientRect()
     const sx = box.width / item.offsetWidth,
       sy = box.height / item.offsetHeight
     const x = box.x + item.clientLeft * sx,
       y = box.y + item.clientTop * sy
+    if (a.control) {
+      const cx = a.rect.x + a.rect.width / 2
+      const cy = a.rect.y + a.rect.height / 2
+      const px = x + cx * sx, py = y + cy * sy
+      if (cx < 0 || cy < 0 || cx >= item.clientWidth || cy >= item.clientHeight ||
+          !hit(item, px, py)) throw Error('内嵌控件被遮挡')
+      return { x: px, y: py, width: 0, height: 0 }
+    }
     const left = Math.max(0, x, x + a.rect.x * sx),
       top = Math.max(0, y, y + a.rect.y * sy)
     const right = Math.min(innerWidth, x + item.clientWidth * sx, x + (a.rect.x + a.rect.width) * sx)
@@ -91,12 +178,51 @@ export async function pageCommand(origin: string, name: string, a: Record<string
   })
   if (name === 'video_list')
     return secretPage() ? [] : videos.map(description).filter((p) => visible(videos[p.index]))
-  if (name === 'page_snapshot' || name === 'page_tables') {
+  if (name === 'inspect' || name === 'stamp') {
+    if (secretPage()) throw Error('登录页已保护')
+    const stamp = {width:innerWidth,height:innerHeight,x:scrollX,y:scrollY,dpr:devicePixelRatio,doc:performance.timeOrigin}
+    if (name === 'stamp') return stamp
+    const nodes = a.textOnly ? [] : controls()
+    return {stamp, ready:document.readyState, text:document.body.innerText.slice(0,180000),
+      controls:nodes.map((el,id)=>({id,label:text(el),role:el.getAttribute('role')||el.localName,
+        disabled:el.matches(':disabled,[aria-disabled=true]'),checked:el.matches(':checked'),
+        expanded:el.getAttribute('aria-expanded'),selected:el.getAttribute('aria-selected'),pressed:el.getAttribute('aria-pressed'),
+        focused:el===document.activeElement})),
+      cursor:a.x===undefined ? undefined : getComputedStyle(document.elementFromPoint(a.x,a.y) || document.body).cursor }
+  }
+  if (name === 'element_rect') {
+    const el = state.snapshot === a.snapshot && state.courses?.[a.element]
+    if (!el?.isConnected) throw Error('请重新获取快照')
+    const rect = clipped(el)
+    if (!rect.width || !rect.height) throw Error('元素不在视口中')
+    return rect
+  }
+  const hitTarget = (x:number,y:number) => {
+    let el = document.elementFromPoint(x,y)
+    for(let i=0;el?.shadowRoot && i<12;i++){
+      const child = el.shadowRoot.elementFromPoint(x,y)
+      if (!child || child===el) break
+      el=child
+    }
+    return el
+  }
+  if (name === 'page_snapshot' || name === 'page_tables' || name === 'page_hit_test') {
     const nodes = controls().filter(
       (el) => !state.vaultProtected || el.matches('button[type=submit],form button:not([type]),input[type=submit]')
     )
-    state.courses = nodes
-    state.snapshot = crypto.getRandomValues(new Uint32Array(2)).join('-')
+    if (!a.inspectOnly) state.courses = nodes
+    if (!a.inspectOnly) state.scrollers = []
+    if (name === 'page_snapshot' && !a.inspectOnly && !a.compact && !secretPage()) {
+      for (const root of roots) {
+        for (const el of root.querySelectorAll<HTMLElement>('div,ul,ol,main,section,aside,nav,[role=listbox],[role=grid]')) {
+          if (el.clientHeight && el.scrollHeight > el.clientHeight + 1 &&
+              /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)) state.scrollers.push(el)
+          if (state.scrollers.length >= 40) break
+        }
+        if (state.scrollers.length >= 40) break
+      }
+    }
+    if (!a.inspectOnly) state.snapshot = crypto.getRandomValues(new Uint32Array(2)).join('-')
     if (name === 'page_tables') {
       if (secretPage()) throw Error('登录表单已保护')
       const rows = [...document.querySelectorAll('table')].flatMap((table, tableIndex) => {
@@ -116,16 +242,120 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       })
       return { snapshot: state.snapshot, total: rows.length, rows: rows.slice(a.offset, a.offset + a.limit) }
     }
+    // Share ancestor descriptions across controls. Never expand login form context.
+    const privatePage = secretPage()
+    if (name==='page_hit_test') {
+      if (privatePage) throw Error('登录页已保护')
+      const axis=(v:number,max:number)=>a.unit==='percent'?Math.min(max-1,Math.floor(v*max/100)):v
+      if (a.unit==='percent' && Math.max(a.x,a.y)>100) throw Error('坐标超出视口')
+      const x=axis(a.x,innerWidth), y=axis(a.y,innerHeight)
+      const node=hitTarget(x,y)
+      if (!node) throw Error('坐标超出视口')
+      const id=nodes.findIndex(el=>el===node)
+      let parent:Element|null=node
+      let index=id
+      while(index<0 && parent) {
+        parent=parent.parentElement ?? ((parent.getRootNode() as ShadowRoot).host || null)
+        index=nodes.indexOf(parent as HTMLElement)
+      }
+      const control=nodes[index]
+      return {snapshot:state.snapshot,x,y,target:{tag:node.localName,role:node.getAttribute('role')},
+        clickableAncestor:control ? {element:index,tag:control.localName,label:text(control),
+          disabled:control.matches(':disabled,[aria-disabled=true]')} : null,
+        recommendedAction:control?'browser_click':null}
+    }
+    const detailed = !a.compact && !privatePage
+    const groups: { id: number; parent: number | null; role: string; label?: string }[] = []
+    const groupIds = new Map<HTMLElement, number>()
+    const groupFor = (el: HTMLElement) => {
+      const path: HTMLElement[] = []
+      let parent: number | null = null
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const known = groupIds.get(p)
+        if (known !== undefined) {
+          parent = known
+          break
+        }
+        if (p.matches('main,nav,section,article,aside,dialog,form,fieldset,ul,ol,li,table,tr,details,[aria-label],[aria-labelledby],[role]') ||
+            p.querySelector(':scope > :is(h1,h2,h3,h4,h5,h6,[role=heading])')) path.push(p)
+        if (path.length === 8) break
+      }
+      for (const item of path.reverse()) {
+        const heading = item.querySelector<HTMLElement>(
+          ':scope > :is(h1,h2,h3,h4,h5,h6,legend,caption,summary,[role=heading]), :scope > header > :is(h1,h2,h3,h4,h5,h6)'
+        )
+        const first = item instanceof HTMLTableRowElement ? item.cells[0] : null
+        const ref = item.getAttribute('aria-labelledby')?.split(/\s+/)[0]
+        const source = (ref && document.getElementById(ref)) || heading || first
+        const label = (item.getAttribute('aria-label') || (source && visible(source) && text(source)) ||
+          (item.matches('li,article,[role=listitem]') && item.innerText.trim().slice(0, 80)) || '').trim().slice(0, 80)
+        const id = groups.length
+        groups.push({ id, parent, role: item.getAttribute('role') || item.localName, label: label || undefined })
+        groupIds.set(item, id)
+        parent = id
+      }
+      return parent
+    }
+    const details = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect()
+      const flags: Record<string, boolean | string> = {}
+      if (el.matches(':disabled') || el.closest('[inert],[aria-disabled=true]')) flags.disabled = true
+      if (el.matches('[readonly],[aria-readonly=true]')) flags.readonly = true
+      if (el.matches('[required],[aria-required=true]')) flags.required = true
+      if (document.activeElement === el) flags.focused = true
+      if (el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type))
+        flags.checked = el.indeterminate ? 'mixed' : el.checked
+      if (el.matches('summary') && el.parentElement instanceof HTMLDetailsElement)
+        flags.expanded = el.parentElement.open
+      for (const key of ['checked', 'selected', 'expanded', 'pressed', 'current', 'busy']) {
+        const value = el.getAttribute('aria-' + key)
+        if (value === 'true' || value === 'false') flags[key] = value === 'true'
+        else if (value && ['mixed', 'page', 'step', 'location', 'date', 'time'].includes(value)) flags[key] = value
+      }
+      const clip = clipped(el)
+      const inViewport = clip.width > 0 && clip.height > 0
+      const options = el instanceof HTMLSelectElement ? Array.from(el.options).slice(0, 100).map((o, index) =>
+        ({ index, label: o.label.slice(0, 80), selected: o.selected, disabled: o.matches(':disabled') })) : undefined
+      const row=el.closest<HTMLElement>('tr,li,[role=row],[role=listitem]') ?? el.parentElement
+      const context = row && row!==document.body && !row.closest('form') ?
+        row.innerText.trim().replace(/\s+/g,' ').slice(0,96) : ''
+      return { group: groupFor(el), context:context && context!==text(el) ? context:undefined, options, shadow: el.getRootNode() instanceof ShadowRoot || undefined,
+        canvas: el instanceof HTMLCanvasElement ? { width: el.width, height: el.height } : undefined, rect: { x: Math.round(r.x), y: Math.round(r.y),
+        width: Math.round(r.width), height: Math.round(r.height) }, inViewport, state: flags }
+    }
+    const elements = nodes.map((el,id)=>{
+      const role = el.getAttribute('role') || (el.matches('div[onclick],span[onclick]') ? 'button' : el.tagName.toLowerCase())
+      const label = state.vaultProtected ? '提交' : text(el)
+      const matches=(source:string,q:string)=>source.toLowerCase().includes(q.toLowerCase())
+      if ((a.role && role!==a.role) || (a.roles && !a.roles.includes(role)) || (a.label && !matches(label,a.label))) return null
+      if (a.within) {
+        if (privatePage) return null
+        let found=false
+        for(let p=el.parentElement;p && p!==document.body;p=p.parentElement) {
+          if (matches(p.getAttribute('aria-label') || '',a.within) ||
+            matches(p.querySelector<HTMLElement>(':scope > :is(h1,h2,h3,h4,legend,caption)')?.innerText||'',a.within) ||
+            (p.innerText.length<360 && matches(p.innerText,a.within))) { found=true; break }
+        }
+        if (!found) return null
+      }
+      if (a.visibleOnly || a.region) {
+        const r=clipped(el), x=r.x+r.width/2, y=r.y+r.height/2, area=a.region
+        if (!r.width || !r.height || (area==='top' && y>=innerHeight/2) || (area==='bottom' && y<innerHeight/2) ||
+          (area==='left' && x>=innerWidth/2) || (area==='right' && x<innerWidth/2) ||
+          (area && typeof area==='object' && (x<area.x || y<area.y || x>=area.x+area.width || y>=area.y+area.height))) return null
+      }
+      return {id,role,label,type:el instanceof HTMLInputElement ? el.type : undefined,...(detailed ? details(el):{})}
+    }).filter(Boolean)
     return {
+      ...(detailed ? { viewport: { width: innerWidth, height: innerHeight, scrollX, scrollY }, groups } : {}),
+      ...(state.scrollers.length ? { scrollers: state.scrollers.map((el: HTMLElement, id: number) => ({
+        id, label: el.getAttribute('aria-label')?.slice(0, 80) || el.innerText.trim().slice(0, 45),
+        top: el.scrollTop, height: el.clientHeight, total: el.scrollHeight
+      })) } : {}),
       title: state.vaultProtected ? '登录' : document.title,
       page: state.vaultProtected ? origin : clean(location.href),
       snapshot: state.snapshot,
-      elements: nodes.map((el, id) => ({
-        id,
-        role: el.getAttribute('role') || el.tagName.toLowerCase(),
-        type: el instanceof HTMLInputElement ? el.type : undefined,
-        label: state.vaultProtected ? '提交' : text(el)
-      }))
+      elements
     }
   }
   if (name === 'page_links' || name === 'page_images') {
@@ -151,27 +381,55 @@ export async function pageCommand(origin: string, name: string, a: Record<string
             )
             .join('\n\n') || root.innerText
         : (a.main ? root : document.body).innerText
+    if (name==='page_find' && a.queries) {
+      const lower=value.toLowerCase()
+      const matches=a.queries.map((query:string)=>{
+        const at=lower.indexOf(query.toLowerCase(),a.offset)
+        return {query,at,text:at<0?'':value.slice(Math.max(0,at-a.context),at+query.length+a.context)}
+      })
+      return {total:value.length,matches}
+    }
     const at = name === 'page_find' ? value.toLowerCase().indexOf(a.query.toLowerCase(), a.offset) : a.offset
     const start = name === 'page_find' ? Math.max(0, at - 240) : at
     return { total: value.length, at, text: at < 0 ? '' : value.slice(start, start + a.limit) }
   }
   if (name === 'browser_scroll') {
-    window.scrollBy(0, a.pixels)
+    if (a.scroller !== undefined) {
+      const panel = a.snapshot === state.snapshot ? state.scrollers?.[a.scroller] as HTMLElement : undefined
+      if (!panel?.isConnected || secretPage()) throw Error('请重新获取滚动区快照')
+      await reveal(panel)
+      panel.scrollBy({ top: a.pixels, behavior: 'smooth' })
+      await settle(panel)
+      return { y: panel.scrollTop, total: panel.scrollHeight, height: panel.clientHeight }
+    }
+    window.scrollBy({ top: a.pixels, behavior: 'smooth' })
+    await settle(document.documentElement)
     return { y: scrollY }
   }
   if (name === 'browser_screenshot') return !secretPage() && { width: innerWidth, height: innerHeight }
   if (name === 'browser_click_point') {
-    const node = document.elementFromPoint(a.x, a.y)
+    const coordinate = (value: number, size: number) => {
+      if (a.unit !== 'percent') return value
+      if (value < 0 || value > 100 || size < 1) throw Error('百分比坐标必须在 0 到 100 之间')
+      return Math.min(size - 1, Math.floor(size * value / 100))
+    }
+    const x = coordinate(a.x, innerWidth)
+    const y = coordinate(a.y, innerHeight)
+    const raw = hitTarget(x,y)
+    const node = raw instanceof SVGElement ? raw.closest<HTMLElement>('button,[role=button],a,div[onclick],span[onclick]') : raw
     if (
       !(node instanceof HTMLElement) ||
       secretPage() ||
-      node.closest('iframe,embed,object,form,input,textarea,select,label,a[download]')
+      (a.mouse && node.shadowRoot) ||
+      (!(a.mouse && node instanceof HTMLInputElement && node.type === 'range') &&
+        node.closest('iframe,embed,object,form,input,textarea,select,label,a[download]'))
     )
       throw Error('此处不允许坐标点击')
     const link = node.closest('a')
     if (link && !clean(link.href)) throw Error('不支持此链接')
+    if (a.preview) return { x, y, width: 0, height: 0 }
     node.dispatchEvent(
-      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: a.x, clientY: a.y, view: window })
+      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window })
     )
     return { ok: true }
   }
@@ -180,6 +438,24 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     if (!el?.isConnected || !visible(el)) throw Error('请重新获取页面结构')
     if (name === 'page_select')
       return { text: (el.closest<HTMLElement>('p,li,section,article,main') ?? el).innerText.slice(0, 12000) }
+    if (a.option !== undefined && (!(el instanceof HTMLSelectElement) || a.canvas)) throw Error('option 仅适用于原生下拉框')
+    if (el.matches(':disabled') || el.closest('[inert],[aria-disabled=true]')) throw Error('控件已禁用')
+    const position = async () => {
+      if (a.preview) await reveal(el)
+      if (!visible(el) || !el.isConnected) throw Error('目标已变化，请重新获取快照')
+      const rect = clipped(el)
+      if (!rect.width || !rect.height) throw Error('目标被裁切，请展开或滚动容器后重试')
+      return rect
+    }
+    const aim = async () => {
+      const rect = await position()
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
+      if (!hit(el, x, y)) throw Error('目标被遮挡，请先关闭遮挡层或展开菜单')
+      if (a.preview) state.aim = { el, x, y }
+      else if (state.aim?.el !== el || Math.abs(x - state.aim.x) > 2 || Math.abs(y - state.aim.y) > 2)
+        throw Error('目标位置已改变，请重新获取快照')
+      return rect
+    }
     const field = el instanceof HTMLInputElement
     if (name === 'browser_click') {
       if (field && ['file', 'password'].includes(el.type)) throw Error('请手动操作')
@@ -204,11 +480,53 @@ export async function pageCommand(origin: string, name: string, a: Record<string
         !(field && el.type === 'submit')
       )
         throw Error('登录页仅支持提交按钮')
-      el.scrollIntoView({ block: 'center' })
-      el.click()
+      if (a.canvas || el instanceof HTMLCanvasElement) {
+        if (!(el instanceof HTMLCanvasElement) || secretPage() || el.closest('form,label,a[download]'))
+          throw Error('请指定普通画布')
+        const point = a.canvas ?? { unit: 'percent', x: 50, y: 50 }
+        await position()
+        const rect = el.getBoundingClientRect()
+        const ratio = (v: number, size: number) => {
+          if (point.unit === 'percent' ? v > 100 : v >= size) throw Error('画布坐标超出范围')
+          return point.unit === 'percent' ? v / 100 : v / size
+        }
+        const x = rect.x + Math.min(rect.width - 1, ratio(point.x, el.width) * rect.width)
+        const y = rect.y + Math.min(rect.height - 1, ratio(point.y, el.height) * rect.height)
+        if (!hit(el, x, y)) throw Error('画布目标不可见')
+        if (a.preview) return { x, y, width: 0, height: 0 }
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+          el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true,
+            clientX: x, clientY: y, pointerType: 'mouse', pointerId: 1, isPrimary: true,
+            buttons: type.endsWith('down') ? 1 : 0, view: window }))
+        }
+        return { ok: true }
+      }
+      const rect = await aim()
+      if (a.option !== undefined) {
+        if (!(el instanceof HTMLSelectElement) || el.multiple || secretPage()) throw Error('请选择普通单选下拉框')
+        const option = el.options[a.option]
+        if (!option || option.matches(':disabled') || option.hidden) throw Error('选项不可用')
+        if (a.preview) {
+          const first = Math.max(0, a.option - 1)
+          state.aim.option = option
+          return { ...rect, choice: { selected: a.option - first,
+            labels: Array.from(el.options).slice(first, a.option + 2).map(o => o.label.slice(0, 80)) } }
+        }
+        if (option !== state.aim.option) throw Error('选项已变化，请重新获取快照')
+        el.focus({ preventScroll: true })
+        el.selectedIndex = a.option
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+        el.dispatchEvent(new Event('change', { bubbles: true }))
+      } else {
+        if (el instanceof HTMLSelectElement) throw Error('原生下拉框请在 browser_click 中传 option 选项编号')
+        if (a.preview) return rect
+        el.click()
+      }
     } else if (name === 'browser_key') {
       if (secretPage()) throw Error('登录页不支持按键')
-      el.focus()
+      const rect = await aim()
+      if (a.preview) return rect
+      el.focus({ preventScroll: true })
       for (const type of ['keydown', 'keyup'])
         el.dispatchEvent(new KeyboardEvent(type, { key: a.key, bubbles: true }))
       if (a.key === 'Enter' && field && el.form) el.form.requestSubmit()
@@ -234,6 +552,8 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       )
         throw Error('密码仅允许在已确认的 HTTPS 同源表单中填写')
       if (a.confirmed && !(field && el.type === 'password')) throw Error('输入框已改变')
+      const rect = await aim()
+      if (a.preview) return { ...rect, privateInput: secretPage() || el.autocomplete.includes('cc-') }
       el.value = a.text
       el.dispatchEvent(new Event('input', { bubbles: true }))
       el.dispatchEvent(new Event('change', { bubbles: true }))
@@ -267,6 +587,12 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     return true
   }
   if (!v || v.mediaKeys) throw Error('没有可操作的普通视频')
+  if (name === 'video_rect') {
+    if (secretPage()) throw Error('登录页禁止定位视频')
+    v.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    const { x, y, width, height } = v.getBoundingClientRect()
+    return { x, y, width, height }
+  }
   if (name === 'video_subtitles') {
     const track = v.textTracks[a.track]
     if (!track) return { tracks: [...v.textTracks].map((t) => ({ label: t.label, language: t.language })) }

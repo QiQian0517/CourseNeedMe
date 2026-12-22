@@ -10,7 +10,7 @@ export interface Choice {
 export interface Account { id: number; username: string; origin: string }
 
 // 独立、禁用网络的应用视图。账号列表和新账号输入框均不进入网站 DOM。
-export function showChooser(win: BrowserWindow, anchor: { x: number; y: number; top: number },
+export function showChooser(onInput: () => void, win: BrowserWindow, anchor: { x: number; y: number; top: number },
   origin: string, accounts: Account[] | null, enable: () => Promise<Account[]>,
   finish: (choice: Choice | null) => void): () => void {
   const view = new WebContentsView({
@@ -20,6 +20,7 @@ export function showChooser(win: BrowserWindow, anchor: { x: number; y: number; 
     }
   })
   const wc = view.webContents
+  wc.ipc.on('course:user-input', onInput)
   let done = false
   function close(choice: Choice | null = null): void {
     if (done) return

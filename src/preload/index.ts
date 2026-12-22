@@ -1,5 +1,7 @@
 /** 界面层的 preload：只暴露一个受类型约束的 window.api，不向页面开放任何 Node 能力。 */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { observeUserInput } from './userInput'
+observeUserInput(true)
 import { IPC } from '../shared/types'
 import type { Api } from '../shared/api'
 

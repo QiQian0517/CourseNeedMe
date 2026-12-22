@@ -10,6 +10,7 @@ export class HistoryStore {
     if (!this.db) {
       const db = new DatabaseSync(this.path)
       db.exec(`PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS ai_history_access (allowed INTEGER PRIMARY KEY CHECK(allowed=1));
         CREATE TABLE IF NOT EXISTS visits (
           id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL,
           title TEXT NOT NULL, visitedAt INTEGER NOT NULL
@@ -17,6 +18,16 @@ export class HistoryStore {
       this.db = db
     }
     return this.db
+  }
+
+  hasAiAccess(): boolean {
+    return !!this.database().prepare('SELECT 1 FROM ai_history_access WHERE allowed=1').get()
+  }
+
+  setAiAccess(enabled: boolean): void {
+    this.database().exec(enabled
+      ? 'INSERT OR IGNORE INTO ai_history_access VALUES(1)'
+      : 'DELETE FROM ai_history_access')
   }
 
   visit(raw: string, title: string): number | undefined {
@@ -50,6 +61,29 @@ export class HistoryStore {
       if (results.length === 6) break
     }
     return results
+  }
+
+  byId(id: number) {
+    return this.database().prepare('SELECT * FROM visits WHERE id=?').get(id) as unknown as HistoryEntry | undefined
+  }
+
+  forAI(query: string, offset: number, limit: number) {
+    const term = query.trim().toLowerCase()
+    const encoded = encodeURI(term).toLowerCase()
+    const items: HistoryEntry[] = []
+    // Filter only the exposed fields so a search cannot probe hidden URL parameters.
+    const rows = this.database().prepare('SELECT id,title,url,visitedAt FROM visits ORDER BY id DESC').iterate()
+    let skipped = 0
+    for (const row of rows) {
+      const url = String(row.url).split(/[?#]/, 1)[0]
+      const title = String(row.title).replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gi, '$1').slice(0, 300)
+      if (term && !title.toLowerCase().includes(term) && !url.toLowerCase().includes(term) &&
+          !url.toLowerCase().includes(encoded)) continue
+      if (skipped++ < offset) continue
+      if (items.length === limit) return { items, offset, hasMore: true }
+      items.push({ id: Number(row.id), title, url, visitedAt: Number(row.visitedAt) })
+    }
+    return { items, offset, hasMore: false }
   }
 
   list(): HistoryEntry[] {

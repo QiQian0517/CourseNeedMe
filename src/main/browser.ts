@@ -1,7 +1,9 @@
+import { AiPointer } from './automation/pointer'
 import { webAddress } from '../shared/address'
 import {
   app,
   BrowserWindow,
+  Menu,
   WebContentsView,
   dialog,
   nativeTheme,
@@ -44,8 +46,20 @@ interface PrivateGroup {
   http: HttpService
 }
 
+type Viewport = { mode: 'window' | 'ratio' | 'fixed'; width?: number; height?: number }
+type ViewChange = Partial<Viewport> & { zoom?: number }
+
+const zoomLevels = [25,50,67,75,80,90,100,110,125,150,175,200,250,300,400,500]
+const aspectRatios = ['16:9','16:10','4:3','3:2','1:1','21:9','9:16','3:4']
+const resolutions = ['390×844','768×1024','1024×768','1280×720','1366×768','1440×900','1920×1080','2560×1440','3840×2160']
+
 class Tab {
+  viewport: Viewport = { mode: 'window' }
+  fit = 1
+  emulating = false
   historyId?: number
+  historyPage?: 'user' | 'ai'
+  returnTo?: number
   url = ''
   title = ''
   isLoading = false
@@ -114,11 +128,23 @@ export class Browser {
   private win: BrowserWindow | null = null
   onPickerNavigation?: () => void
   onLoginContextChange?: () => void
+  aiControlsPage?: () => boolean
+  aiModifiers?: (wc: WebContents) => Electron.InputEvent['modifiers']
+  private injecting?: WebContents
+  sendAiInput(wc: WebContents, event: Electron.MouseInputEvent | Electron.MouseWheelInputEvent | Electron.KeyboardInputEvent) {
+    if (event.type.startsWith('mouse'))
+      event.modifiers = [...(event.modifiers ?? []), ...(this.aiModifiers?.(wc) ?? [])]
+    this.injecting = wc
+    try { wc.sendInputEvent(event) } finally { this.injecting = undefined }
+  }
+  isAiMouse?: (wc: WebContents, event: {type: string; x: number; y: number}) => boolean
+  onUserInput?: () => void
   private readonly tabs = new Map<number, Tab>()
   /** 标签页的显示顺序 */
   private readonly order: number[] = []
   private activeId: number | null = null
   private nextId = 1
+  readonly aiPointer = new AiPointer()
   private slotRect: Rect | null = null
   private closedStack: { url: string; id: number }[] = []
   private group?: PrivateGroup
@@ -172,7 +198,7 @@ export class Browser {
 
   ordinaryTab(id: number) {
     const tab = this.tabs.get(id)
-    return tab && !tab.incognito && !tab.failedUrl && !tab.wc.isDestroyed() ? tab : null
+    return tab && !tab.historyPage && !tab.incognito && !tab.failedUrl && !tab.wc.isDestroyed() ? tab : null
   }
 
   get activeTab(): Tab | null {
@@ -207,6 +233,9 @@ export class Browser {
     })
     this.win = win
     win.once('ready-to-show', () => win.show())
+    win.on('move', () => this.restorePointer())
+    win.on('restore', () => this.restorePointer())
+    win.on('close', () => this.aiPointer.destroy())
     win.on('resize', () => this.layout())
     win.on('closed', () => {
       this.onLoginContextChange?.()
@@ -260,6 +289,7 @@ export class Browser {
       canGoForward: tab.canGoForward,
       favicon: tab.favicon,
       incognito: tab.incognito,
+      historyPage: tab.historyPage,
       isHome: this.isHomeUrl(tab.url)
     }
   }
@@ -301,7 +331,7 @@ export class Browser {
     return devUrl ? `${devUrl}/newtab.html` : pathToFileURL(join(__dirname, '../renderer/newtab.html')).href
   }
 
-  private isHomeUrl(url: string): boolean {
+  isHomeUrl(url: string): boolean {
     try {
       const current = new URL(url)
       const home = new URL(this.homeUrl())
@@ -329,7 +359,23 @@ export class Browser {
     return this.isHomeUrl(tab.url) ? '' : tab.title
   }
 
-  newTab(url?: string, opts: { active?: boolean; after?: number; incognito?: boolean } = {}): Tab {
+  toggleHistory(): void {
+    const current = this.activeTab
+    if (current?.historyPage) return this.closeTab(current.id)
+    this.openHistory('user')
+  }
+
+  openHistory(owner: 'user' | 'ai') {
+    const existing = this.ordered().find(t => t.historyPage === owner)
+    if (!existing) return this.newTab(undefined, { historyPage: owner })
+    if (this.activeTab !== existing) {
+      existing.returnTo = this.activeTab?.id
+      this.activateTab(existing.id)
+    }
+    return existing
+  }
+
+  newTab(url?: string, opts: { historyPage?: 'user' | 'ai'; active?: boolean; after?: number; incognito?: boolean } = {}): Tab {
     const incognito = opts.incognito ?? (opts.after != null && !!this.tabs.get(opts.after)?.incognito)
     const group = incognito ? (this.group ??= this.deps.createPrivate()) : undefined
     const view = new WebContentsView({
@@ -352,6 +398,13 @@ export class Browser {
     const anchor = opts.after != null ? this.order.indexOf(opts.after) : this.order.length - 1
     this.order.splice(anchor + 1, 0, tab.id)
     this.deps.registry.reset(tab.wc.id)
+    if (opts.historyPage) {
+      tab.historyPage = opts.historyPage
+      tab.title = opts.historyPage === 'ai' ? '浏览记录 · AI' : '浏览记录'
+      tab.returnTo = this.activeTab?.id
+      this.activateTab(tab.id)
+      return tab
+    }
     this.attach(tab)
     if (opts.active !== false) this.activateTab(tab.id)
     if (url) void this.load(tab, url)
@@ -378,7 +431,7 @@ export class Browser {
     if (tab.incognito && !this.ordered().some(t => t.incognito)) this.endPrivate()
     if (this.activeId === id) {
       this.activeId = null
-      const neighbor = this.tabs.get(this.order[index] ?? -1) ?? this.tabs.get(this.order[index - 1] ?? -1)
+      const neighbor = this.tabs.get(tab.returnTo ?? -1) ?? this.tabs.get(this.order[index] ?? -1) ?? this.tabs.get(this.order[index - 1] ?? -1)
       if (neighbor) this.activateTab(neighbor.id)
       else this.newTab()
     } else {
@@ -386,21 +439,34 @@ export class Browser {
     }
   }
 
+  moveTab(id: number, target: number): void {
+    const from = this.order.indexOf(id)
+    const to = this.order.indexOf(target)
+    if (from < 0 || to < 0 || from === to) return
+    this.order.splice(from, 1)
+    this.order.splice(to, 0, id)
+    this.emitTabs()
+  }
+
   activateTab(id: number): void {
     const tab = this.tabs.get(id)
     if (!tab) return
     const previous = this.activeTab
-    if (previous !== tab) this.onLoginContextChange?.()
+    if (previous !== tab) {
+      this.aiPointer.finishVideo(true)
+      this.onLoginContextChange?.()
+    }
     this.activeId = id
     const win = this.win
     if (win && !win.isDestroyed()) {
       const root = win.contentView
       if (previous && previous !== tab) root.removeChildView(previous.view)
       // 重复添加同一个视图会把它提到最上层。
-      root.addChildView(tab.view)
+      if (!tab.historyPage) root.addChildView(tab.view)
       this.layout()
     }
-    if (!tab.wc.isDestroyed()) tab.wc.focus()
+    if (tab.historyPage) win?.webContents.focus()
+    else if (!tab.wc.isDestroyed()) tab.wc.focus()
     this.emitTabs()
     this.emitVideos(tab.wc.id)
     this.emitTargetUrl('')
@@ -455,6 +521,10 @@ export class Browser {
     const url = this.resolveInput(input)
     const tab = this.activeTab
     if (!url || !tab) return
+    if (tab.historyPage) {
+      this.newTab(url)
+      return
+    }
     this.emitTargetUrl('')
     void this.load(tab, url)
   }
@@ -470,6 +540,7 @@ export class Browser {
   reload(ignoreCache = false): void {
     const tab = this.activeTab
     if (!tab || tab.wc.isDestroyed()) return
+    if (tab.historyPage) return this.send('history-changed', undefined)
     if (tab.failedUrl) {
       void this.load(tab, tab.failedUrl)
       return
@@ -489,12 +560,14 @@ export class Browser {
 
   loadHome(): void {
     const tab = this.activeTab
-    if (tab) void this.openHome(tab)
+    if (tab?.historyPage) this.newTab()
+    else if (tab) void this.openHome(tab)
   }
 
   focusActiveView(): void {
     const tab = this.activeTab
-    if (tab && !tab.wc.isDestroyed()) tab.wc.focus()
+    if (tab?.historyPage) this.win?.webContents.focus()
+    else if (tab && !tab.wc.isDestroyed()) tab.wc.focus()
   }
 
   /* --------------------------------- 页面事件 -------------------------------- */
@@ -517,6 +590,7 @@ export class Browser {
 
     wc.on('did-navigate', (_event, url, status) => {
       if (tab.failedUrl && url.startsWith('data:text/html')) return
+      if (tab === this.activeTab && tab.viewport.mode === 'fixed') this.layout()
       tab.url = url
       tab.title = this.isHomeUrl(url) ? HOME_TITLE : ''
       if (status < 400) this.record(tab, url)
@@ -686,7 +760,7 @@ export class Browser {
 
   private showContextMenu(tab: Tab, params: ContextMenuParams): void {
     const win = this.win
-    if (!win) return
+    if (!win || this.isAiMouse?.(tab.wc, {type: 'contextmenu', x: params.x, y: params.y})) return
     showContextMenu(win, tab.wc, params, {
       canGoBack: tab.canGoBack,
       canGoForward: tab.canGoForward,
@@ -726,23 +800,175 @@ export class Browser {
     this.layout()
   }
 
+  viewport(id: number, change: ViewChange = {}) {
+    const tab = this.activeTab
+    if (!tab || tab.id !== id || tab.wc.isDestroyed()) throw Error('请先切换到目标标签页')
+    const { mode, width, height, zoom } = change
+    this.validateViewport(change)
+    if (mode === 'fixed' || mode === 'ratio') tab.viewport = { mode, width, height }
+    else if (mode === 'window') tab.viewport = { mode }
+    if (zoom !== undefined) tab.wc.setZoomFactor(zoom / 100)
+    if (mode || zoom !== undefined) this.layout()
+    return { ...tab.viewport, zoom: Math.round(tab.wc.getZoomFactor() * 100),
+      bounds: tab.view.getBounds(), fit: tab.fit, fullscreen: tab.htmlFullscreen }
+  }
+
+  private validateViewport({ mode, width, height }: ViewChange) {
+    if (mode === 'fixed' || mode === 'ratio') {
+      const min = mode === 'fixed' ? 240 : 1
+      if (!width || !height || Math.min(width, height) < min || Math.max(width, height) > 4096 ||
+          width / height < 0.2 || width / height > 5) throw Error('请指定有效宽高，固定分辨率每边 240–4096，宽高比 1:5 至 5:1')
+    } else if (width !== undefined || height !== undefined) throw Error('宽高需配合 fixed 或 ratio 使用')
+  }
+
+  async previewViewport(id: number, change: ViewChange) {
+    const current = this.viewport(id)
+    this.validateViewport(change)
+    if (!this.win || current.fullscreen) return
+    const { mode, width, height, zoom } = change
+    const steps: { row: number; value?: string; options?: string[] }[] = []
+    if (mode === 'window' && zoom === 100) steps.push({ row: 5 })
+    else {
+      if (zoom !== undefined) steps.push({ row: 0, value: zoom + '%', options: zoomLevels.map(z => z + '%') })
+      if (mode === 'window') steps.push({ row: 2 })
+      if (mode === 'ratio') steps.push({ row: 3, value: width + ':' + height, options: aspectRatios })
+      if (mode === 'fixed') steps.push({ row: 4, value: width + '×' + height, options: resolutions })
+    }
+    const label = current.mode === 'window' ? '跟随窗口' :
+      [current.width, current.height].join(current.mode === 'ratio' ? ':' : '×')
+    await this.aiPointer.viewportMenu(this.win, [
+      '页面缩放 · ' + current.zoom + '%', '当前视口 · ' + label, '跟随窗口', '宽高比', '固定分辨率', '恢复默认显示'
+    ], steps).catch(() => {
+      // The preview is optional. Apply the validated change even if the window cannot render it.
+      console.warn('无法播放页面显示设置动画')
+    })
+  }
+
+  showViewportMenu(): void {
+    const tab = this.activeTab
+    if (!this.win || !tab || tab.historyPage) return
+    const current = this.viewport(tab.id)
+    const apply = (change: ViewChange) => {
+      if (tab === this.activeTab) this.viewport(tab.id, change)
+    }
+    const sizes = (mode: 'ratio' | 'fixed', list: string[]) => list.map(label => {
+      const [width, height] = label.split(/[:×]/).map(Number)
+      return { label, type: 'checkbox' as const,
+        checked: current.mode === mode && current.width === width && current.height === height,
+        click: () => apply({ mode, width, height }) }
+    })
+    const label = current.mode === 'window' ? '跟随窗口' :
+      [current.width, current.height].join(current.mode === 'ratio' ? ':' : '×')
+    Menu.buildFromTemplate([
+      { label: '页面缩放 · ' + current.zoom + '%', submenu: zoomLevels.map(zoom =>
+        ({ label: zoom + '%', type: 'checkbox' as const, checked: current.zoom === zoom, click: () => apply({ zoom }) })) },
+      { type: 'separator' },
+      { label: '当前视口 · ' + label, enabled: false },
+      { label: '跟随窗口', type: 'checkbox', checked: current.mode === 'window', click: () => apply({ mode: 'window' }) },
+      { label: '宽高比', submenu: sizes('ratio', aspectRatios) },
+      { label: '固定分辨率', submenu: sizes('fixed', resolutions) },
+      { type: 'separator' },
+      { label: '恢复默认显示', click: () => apply({ mode: 'window', zoom: 100 }) }
+    ]).popup({ window: this.win })
+  }
+
+  startPointer(): void {
+    this.aiPointer.start()
+    this.restorePointer()
+  }
+
+  endToolbarAction(): void {
+    this.aiPointer.leaveToolbar()
+    this.restorePointer(true)
+  }
+
+  syncPageHover() {
+    const tab = this.activeTab
+    if (!tab || tab.wc.isDestroyed() || !this.aiControlsPage?.() || !/^https?:/.test(tab.wc.getURL())) return
+    const bounds = tab.view.getBounds()
+    const point = this.aiPointer.coordinates(bounds.width, bounds.height)
+    if (point && bounds.width && bounds.height)
+      this.sendAiInput(tab.wc, {type: 'mouseMove', x: point.x, y: point.y})
+  }
+
+  private restorePointer(glide = false): void {
+    const tab = this.activeTab
+    if (!this.win || !tab || tab.wc.isDestroyed()) return this.aiPointer.hide()
+    const bounds = tab.view.getBounds()
+    const workspace = tab.htmlFullscreen ? bounds : this.slotRect
+    if (workspace) this.aiPointer.setWorkspace(this.win, workspace)
+    this.aiPointer.restore(this.win, bounds, glide)
+    this.syncPageHover()
+  }
+
   private layout(): void {
+    this.layoutPage()
+    this.restorePointer()
+  }
+
+  private layoutPage(): void {
     const tab = this.activeTab
     const win = this.win
     if (!tab || !win || win.isDestroyed() || tab.wc.isDestroyed()) return
+    const { mode, width: w, height: h } = tab.viewport
+    if (tab.emulating && (tab.htmlFullscreen || mode !== 'fixed')) {
+      tab.wc.disableDeviceEmulation()
+      tab.emulating = false
+      tab.fit = 1
+    }
     if (tab.htmlFullscreen) {
       const [width, height] = win.getContentSize()
       tab.view.setBounds({ x: 0, y: 0, width, height })
     } else if (this.slotRect) {
-      tab.view.setBounds(this.slotRect)
+      const slot = this.slotRect
+      if (!w || !h || !slot.width || !slot.height) {
+        tab.view.setBounds(slot)
+        return
+      }
+      const fit = Math.min(slot.width / w, slot.height / h)
+      const width = Math.max(1, Math.round(w * fit))
+      const height = Math.max(1, Math.round(h * fit))
+      tab.view.setBounds({ x: Math.round(slot.x + (slot.width - width) / 2),
+        y: Math.round(slot.y + (slot.height - height) / 2), width, height })
+      if (mode === 'fixed') {
+        tab.fit = fit
+        tab.wc.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: { width: w, height: h },
+          viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: { width: w, height: h }, scale: fit })
+        tab.emulating = true
+      }
     }
   }
 
   /* ---------------------------------- 快捷键 --------------------------------- */
 
   private installShortcuts(wc: WebContents): void {
+    wc.on('before-mouse-event', (event, mouse) => {
+      if (this.injecting === wc || wc !== this.activeTab?.wc || !this.aiControlsPage?.()) return
+      if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter' || mouse.type === 'mouseLeave') {
+        event.preventDefault()
+      } else if (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel') {
+        // Pause synchronously, then let Chromium deliver this very first input.
+        this.onUserInput?.()
+      }
+    })
+    wc.on('did-finish-load', () => {
+      if (wc === this.activeTab?.wc) this.syncPageHover()
+    })
+    wc.on('cursor-changed', (_, shape) => {
+      if (wc === this.activeTab?.wc && this.aiControlsPage?.()) this.aiPointer.setShape(shape)
+    })
+    wc.ipc.on('course:user-input', (_, input) => {
+      if (!input || !this.isAiMouse?.(wc, input)) this.onUserInput?.()
+    })
     wc.on('before-input-event', (event, input) => {
-      if (this.handleShortcut(input, wc)) event.preventDefault()
+      if (this.injecting === wc) return
+      // Shell input is scoped to .workspace in preload. Consumed shortcuts bypass its DOM events.
+      const page = wc !== this.win?.webContents
+      if (page && (input.type === 'keyDown' || input.type === 'rawKeyDown')) this.onUserInput?.()
+      if (this.handleShortcut(input, wc)) {
+        event.preventDefault()
+        if (!page && input.key.toLowerCase() !== 'j') this.onUserInput?.()
+      }
     })
   }
 
@@ -851,7 +1077,7 @@ export class Browser {
         return true
       }
       if (key === 'h') {
-        this.send('show-view', 'history')
+        this.toggleHistory()
         return true
       }
       if (key === 'j') {
@@ -918,10 +1144,11 @@ export class Browser {
     const rect = reply?.rect
     if (!rect || rect.width < 16 || rect.height < 16) return null
     const bounds = tab.view.getBounds()
-    const left = Math.max(0, Math.floor(rect.x))
-    const top = Math.max(0, Math.floor(rect.y))
-    const right = Math.min(bounds.width, Math.ceil(rect.x + rect.width))
-    const bottom = Math.min(bounds.height, Math.ceil(rect.y + rect.height))
+    const scale = tab.fit * tab.wc.getZoomFactor()
+    const left = Math.max(0, Math.floor(rect.x * scale))
+    const top = Math.max(0, Math.floor((rect.y) * scale))
+    const right = Math.min(bounds.width, Math.ceil((rect.x + rect.width) * scale))
+    const bottom = Math.min(bounds.height, Math.ceil((rect.y + rect.height) * scale))
     if (right - left < 16 || bottom - top < 16) return null
     try {
       const image = await tab.wc.capturePage({ x: left, y: top, width: right - left, height: bottom - top })

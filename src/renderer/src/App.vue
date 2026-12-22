@@ -13,7 +13,7 @@ import SettingsView from './components/side/SettingsView.vue'
 import TranscribeView from './components/side/TranscribeView.vue'
 import VideosView from './components/side/VideosView.vue'
 import { useViewSlot } from './composables/useViewSlot'
-import { initStore, persistUi, setSidebarWidth, store } from './store'
+import { activeTab, initStore, persistUi, setSidebarWidth, store } from './store'
 
 // 网页内容显示在主进程创建的原生视图里，这里只是一个占位，位置和大小会持续上报。
 const slotEl = ref<HTMLElement | null>(null)
@@ -56,51 +56,74 @@ function endDrag(): void {
 
 <template>
   <div class="app" :class="{ dragging }">
-    <TabStrip />
-    <div class="address-area"><Toolbar /></div>
-    <div class="update-slot">
-      <div v-if="update" class="update" role="status">
-        CourseNeedMe {{ update }} 已发布
-        <button class="text-btn" @click="openRelease">查看更新并下载</button>
-        <button class="icon-btn" title="关闭更新提示" @click="update = null"><i class="fa-solid fa-xmark"></i></button>
+    <main class="workspace" :class="{ 'ai-running': store.ai?.url && !store.ai.pauseReason }" aria-label="浏览区域">
+      <TabStrip />
+      <div class="address-area"><Toolbar /></div>
+      <div class="update-slot">
+        <div v-if="update" class="update" role="status">
+          CourseNeedMe {{ update }} 已发布
+          <button class="text-btn" @click="openRelease">查看更新并下载</button>
+          <button class="icon-btn" title="关闭更新提示" @click="update = null"><i class="fa-solid fa-xmark"></i></button>
+        </div>
       </div>
-    </div>
-    <div class="body">
       <section class="browser">
-        <div ref="slotEl" class="view-slot"></div>
+        <div ref="slotEl" class="view-slot">
+          <template v-for="page in store.tabs.tabs" :key="page.id">
+            <HistoryView v-if="page.historyPage" v-show="activeTab?.id === page.id" :page="page" />
+          </template>
+        </div>
       </section>
+      <StatusBar />
+    </main>
 
-      <template v-if="store.sidebarOpen || offer">
-        <div
-          class="splitter"
-          title="拖动调整侧边栏宽度"
-          @pointerdown.prevent="onSplitterDown"
-          @pointermove="onSplitterMove"
-          @pointerup="endDrag"
-          @pointercancel="endDrag"
-        ></div>
-        <aside class="sidebar" :style="{ width: `${store.sidebarWidth}px` }">
-          <LoginOffer v-if="offer" :key="offer.id" :offer="offer" />
-          <VideosView v-if="store.view === 'videos'" />
-          <DownloadsView v-else-if="store.view === 'downloads'" />
-          <TranscribeView v-else-if="store.view === 'transcribe'" />
-          <HistoryView v-else-if="store.view === 'history'" />
-          <AiView v-else-if="store.view === 'ai'" />
-          <SettingsView v-else />
-        </aside>
-      </template>
+    <template v-if="store.sidebarOpen || offer">
+      <div
+        class="splitter"
+        title="拖动调整侧边栏宽度"
+        @pointerdown.prevent="onSplitterDown"
+        @pointermove="onSplitterMove"
+        @pointerup="endDrag"
+        @pointercancel="endDrag"
+      ></div>
+      <aside class="sidebar" :style="{ width: `${store.sidebarWidth}px` }">
+        <LoginOffer v-if="offer" :key="offer.id" :offer="offer" />
+        <VideosView v-if="store.view === 'videos'" />
+        <DownloadsView v-else-if="store.view === 'downloads'" />
+        <TranscribeView v-else-if="store.view === 'transcribe'" />
+        <AiView v-else-if="store.view === 'ai'" />
+        <SettingsView v-else />
+      </aside>
+    </template>
 
-      <ActivityBar />
-    </div>
-    <StatusBar />
+    <ActivityBar />
   </div>
 </template>
 
 <style scoped>
 .app {
-  display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  display: flex;
   height: 100%;
+  overflow: hidden;
+}
+
+.workspace.ai-running {
+  background: linear-gradient(115deg, #2265eb, #8538de);
+}
+.workspace {
+  padding: 3px 3px 0;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.address-area {
+  min-width: 0;
+  max-height: 55vh;
+  overflow: auto;
 }
 
 .update {
@@ -117,15 +140,9 @@ function endDrag(): void {
   cursor: col-resize;
 }
 
-.body {
-  display: flex;
-  min-height: 0;
-  position: relative;
-}
-
 .browser {
   position: relative;
-  flex: 1;
+  min-height: 0;
   min-width: 0;
   background: var(--page-bg);
 }
@@ -157,6 +174,7 @@ function endDrag(): void {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  max-width: max(300px, calc(100% - var(--activity-width) - 442px));
   background: var(--panel-bg);
   border-left: 1px solid var(--border);
 }

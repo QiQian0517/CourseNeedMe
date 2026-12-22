@@ -37,7 +37,7 @@ async function refresh() {
   const version = ++revision
   accounts.value = []
   selected.value = 0
-  if (!ai.value.url || !origin.value || !store.settings?.passwordManagerEnabled || ai.value.fullVault) return
+  if (!origin.value || !store.settings?.passwordManagerEnabled || ai.value.fullVault) return
   try {
     const list = await window.api.invoke('ai.accounts')
     if (version === revision) {
@@ -94,11 +94,11 @@ async function copy(value: string, label: string) {
         <div class="line">
           <span class="logo"><AiMark /></span>
           <div class="grow">
-            <strong>{{ ai.url ? '本机服务已开启' : '本机服务已关闭' }}</strong>
+            <strong>{{ ai.pauseReason === 'manual' ? '手动暂停 · 到期终止服务' : ai.pauseReason ? '用户操作中 · 暂停 15 秒' : ai.url ? '本机服务已开启' : '本机服务已关闭' }}</strong>
             <p>{{ ai.url ? ai.url : '仅本次运行有效，重启后自动关闭' }}</p>
           </div>
           <button
-            class="toggle"
+            class="toggle" data-ai-control
             role="switch"
             aria-label="启用 AI 控制"
             :aria-checked="!!ai.url"
@@ -108,6 +108,8 @@ async function copy(value: string, label: string) {
             <span></span>
           </button>
         </div>
+        <p v-if="ai.pauseReason">当前仅允许读取。{{ ai.pauseReason === 'manual' ? '暂停满两分钟后自动关闭服务。' : '最后一次操作 15 秒后自动恢复。' }}</p>
+        <button v-if="ai.pauseReason === 'interrupted'" class="btn" data-ai-control @click="change('pause', 0)">转为手动暂停</button>
         <p v-if="ai.url && !ai.url.endsWith(':17890')" class="port-tip">
           默认端口不可用，已自动切换。请重新复制提示词或 MCP 地址。
         </p>
@@ -150,7 +152,7 @@ async function copy(value: string, label: string) {
         <div class="line">
           <h3 class="grow"><i class="fa-solid fa-key"></i> 密码箱</h3>
           <strong :class="{ danger: ai.fullVault }">{{
-            ai.fullVault ? '完全授权' : once ? '已授权一次' : '未授权'
+            ai.fullVault ? '完全授权' : ai.vaultOrigin ? '网站已授权' : once ? '已授权一次' : '未授权'
           }}</strong>
         </div>
         <p>AI 只能看到匹配项的描述和序号。密码由本机填入网页，不通过接口返回。</p>
@@ -160,7 +162,7 @@ async function copy(value: string, label: string) {
         </template>
         <template v-else>
           <button
-            v-if="once || ai.fullVault"
+            v-if="once || ai.fullVault || ai.vaultOrigin"
             class="btn btn-danger revoke-vault"
             :disabled="busy"
             @click="change('resetVault')"
@@ -168,20 +170,27 @@ async function copy(value: string, label: string) {
             撤销密码箱授权
           </button>
           <p v-if="ai.fullVault" class="danger">
-            允许持续使用所有匹配账号，直到撤销或关闭服务。新增记录也会生效。
+            允许持续使用所有匹配账号，关闭服务或重启后仍保留授权，直到撤销或关闭密码管理。新增记录也会生效。
           </p>
           <template v-else>
+            <p v-if="ai.vaultOrigin">已记住 {{ ai.vaultOrigin }} 的指定账号。重新授权会替换原授权。</p>
             <strong>安全授权</strong>
-            <p>{{ origin || '请先打开登录网页' }} · 当前页、指定账号、仅一次</p>
+            <p>{{ origin || '请先打开登录网页' }} · 仅指定账号</p>
             <select v-if="accounts.length" v-model="selected" class="select" aria-label="选择授权账号">
               <option v-for="a in accounts" :key="a.id" :value="a.id">
                 {{ a.username }} {{ a.description }} {{ a.wildcard ? '（任意域名）' : '' }}
               </option>
             </select>
-            <p v-else>{{ !ai.url ? '请先开启本机服务。' : '当前网站暂无匹配账号。' }}</p>
+            <p v-else>当前网站暂无匹配账号。</p>
+            <button
+              class="btn btn-primary site-vault"
+              :disabled="busy || !selected || !!tab?.isLoading"
+              @click="change('siteVault', tab?.id, selected)"
+            >记住此网站和账号</button>
+            <p>允许在此网站反复填充，关闭服务或重启后仍有效。也可以只授权当前页一次。</p>
             <button
               class="btn vault"
-              :disabled="busy || !selected || !ai.url || !!tab?.isLoading"
+              :disabled="busy || !selected || !!tab?.isLoading"
               @click="change('vault', tab?.id, selected)"
             >
               {{ once ? '重新授权一次' : '授权 AI 填充一次' }}
@@ -191,7 +200,7 @@ async function copy(value: string, label: string) {
             <button
               v-if="!warning"
               class="btn btn-danger full-vault"
-              :disabled="busy || !ai.url"
+              :disabled="busy"
               @click="warning = true"
             >
               开启完全授权…
@@ -200,7 +209,7 @@ async function copy(value: string, label: string) {
               <strong>完全授权有账号泄露风险</strong>
               <p>
                 AI 可以代你登录、提交表单并操作账号。目标网站能读取填入的密码。未限定域名的密码可能被填入任意 HTTPS
-                网站，包括仿冒网站。请仅授权可信客户端。
+                网站，包括仿冒网站。授权跨重启保留，后续连接的客户端也可使用。请仅授权可信客户端。
               </p>
               <div class="line">
                 <button class="btn cancel-full" @click="warning = false">取消</button>
@@ -212,6 +221,25 @@ async function copy(value: string, label: string) {
           </template>
         </template>
       </section>
+      <section>
+        <h3>其他授权</h3>
+        <div class="line">
+          <strong class="grow">允许 AI 查看浏览记录</strong>
+          <button class="toggle history-toggle" role="switch" aria-label="允许 AI 查看浏览记录"
+            :aria-checked="ai.historyAllowed" :disabled="busy"
+            @click="change(ai.historyAllowed ? 'denyHistory' : 'allowHistory', 0)">
+            <span></span>
+          </button>
+        </div>
+        <p>{{ ai.historyAllowed ? '已授权' : '未授权' }} · 允许查看和搜索普通浏览记录，包括标题、网址和访问时间。关闭服务或重启后仍保留授权，可随时撤销。</p>
+      </section>
+      <details v-if="ai.url && ai.stats">
+        <summary>本次控制统计 · {{ ai.stats.calls }} 次调用</summary>
+        <p>失败 {{ ai.stats.failed }} 次 · 平均 {{ Math.round(ai.stats.ms / Math.max(1,ai.stats.calls)) }} ms</p>
+        <p>返回 {{ ai.stats.chars.toLocaleString() }} 字符 · 约 {{ ai.stats.tokens.toLocaleString() }} 文字 Token（粗估，非计费值）</p>
+        <p>图片 {{ ai.stats.images }} 张 · {{ (ai.stats.imageBytes/1048576).toFixed(2) }} MiB · 网页截图 {{ ai.stats.pixels.toLocaleString() }} 像素</p>
+        <p>手动暂停 {{ ai.stats.manual }} 次 · 操作打断 {{ ai.stats.interrupted }} 次</p>
+      </details>
       <details v-if="ai.url && ai.recent.length">
         <summary>最近调用（仅记录工具名与标签页）</summary>
         <p v-for="(line, i) in ai.recent" :key="i">{{ line }}</p>
@@ -345,10 +373,10 @@ input {
   border-radius: 50%;
   transition: transform 0.15s;
 }
-.live .toggle {
+.toggle[aria-checked="true"] {
   background: var(--accent);
 }
-.live .toggle span {
+.toggle[aria-checked="true"] span {
   transform: translateX(16px);
 }
 .notice {

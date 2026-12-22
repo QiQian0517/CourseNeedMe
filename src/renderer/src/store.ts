@@ -113,7 +113,7 @@ export function toast(level: ToastLevel, message: string): void {
 
 /* --------------------------------- 界面状态 --------------------------------- */
 
-let beforeHistory: { view: SidebarView; open: boolean } = { view: 'videos', open: true }
+
 let persistTimer: number | null = null
 
 /** 侧边栏的布局偏好延迟合并写入主进程的设置。 */
@@ -124,20 +124,15 @@ export function persistUi(): void {
     void api.invoke('settings.update', {
       sidebarOpen: store.sidebarOpen,
       sidebarWidth: Math.round(store.sidebarWidth),
-      activeView: store.view === 'history' ? beforeHistory.view : store.view
+      activeView: store.view
     })
   }, 400)
 }
 
 /** 切换侧边栏页面。与 VS Code 一致：再次点击当前页面的图标会收起侧边栏。 */
 export function setView(view: SidebarView, options: { forceOpen?: boolean } = {}): void {
-  if (view === 'history' && store.view !== 'history') {
-    beforeHistory = { view: store.view, open: store.sidebarOpen }
-  }
-  if (view === 'history' && store.view === view && store.sidebarOpen && !options.forceOpen) {
-    store.view = beforeHistory.view
-    store.sidebarOpen = beforeHistory.open
-  } else if (!options.forceOpen && store.sidebarOpen && store.view === view) {
+  if (view === 'history') return api.send('history.toggle')
+  if (!options.forceOpen && store.sidebarOpen && store.view === view) {
     store.sidebarOpen = false
   } else {
     store.view = view

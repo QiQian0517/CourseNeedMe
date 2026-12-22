@@ -416,6 +416,19 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
       `未设置时实际下载目录应为 ${downloadDir}，实际「${settings.downloadDir}」（设置值「${settings.get().downloadDir}」）`
     )
     const bounds = active()!.view.getBounds()
+    const splitLayout = () => ui(`(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect()
+      const sidebar = box('.sidebar'), rail = box('.activity-bar'), slot = box('.view-slot')
+      return sidebar.top === 0 && rail.top === 0 && sidebar.bottom === innerHeight &&
+        rail.bottom === innerHeight && slot.width >= 330 &&
+        ['.tab-strip', '.toolbar', '.status-bar'].every(s => Math.abs(box(s).right - slot.right) < 1) &&
+        box('.viewport-menu').right <= slot.right && slot.right <= sidebar.left
+    })()`)
+    assert(await splitLayout(), '浏览工具与网页左侧对齐，侧栏占满高度')
+    await ui("document.querySelector('.app').style.width='720px';document.querySelector('.sidebar').style.width='900px'")
+    assert(await splitLayout(), '窄窗口下保留浏览区和完整侧栏')
+    await ui("document.querySelector('.app').style.width='';document.querySelector('.sidebar').style.width=" + settings.get().sidebarWidth + " + 'px'")
+    await waitFor(() => active()!.view.getBounds().width === bounds.width, 3000, '还原浏览区域')
     await screenshot('01-newtab.png')
     return `视图 ${Math.round(bounds.width)}×${Math.round(bounds.height)}`
   })
@@ -454,6 +467,14 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         browser.send('show-view','ai')
         const afterDelete=process.env.VD_AI_REOPEN==='2'
         await waitFor(async()=>await entries()===(afterDelete?2:3),5000,'重启后显示已保存的条目')
+        assert((await state()).historyAllowed === !afterDelete, '浏览记录授权和撤销跨重启保存')
+        if (!afterDelete) {
+          await click('.history-toggle')
+          await waitFor(async () => !(await state()).historyAllowed, 3000, '离线撤销浏览记录授权')
+          assert((await state()).fullVault, '服务关闭时的完全授权跨重启保存')
+          await click('.revoke-vault')
+          await waitFor(async () => !(await state()).fullVault, 3000, '服务关闭时撤销')
+        } else assert(!(await state()).fullVault, '撤销跨重启保存')
         const hasWildcard=()=>ui("Array.from(document.querySelectorAll('.vault-entry')).some(el=>el.textContent.includes('wild-user'))")
         if(afterDelete){
           assert(!(await hasWildcard()),'已删除的条目重启后不再出现')
@@ -490,6 +511,70 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         const request=(name:string,args:object)=>fetch(ai.url+'/api/v1/tools/'+name,{method:'POST',
           headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(args)})
         const tab=browser.activeTab!.id
+        const setHistory = async (enabled: boolean) => {
+          await click('.history-toggle')
+          await waitFor(async () => (await state()).historyAllowed === enabled, 3000, '浏览记录授权更新')
+        }
+        const pointer = browser.window!.getChildWindows().find(w => !w.isFocusable())
+        assert(pointer, 'AI 指针窗口')
+        const insideWorkspace = async () => {
+          const shell = browser.window!.getContentBounds()
+          const overlay = pointer!.getBounds()
+          const edge = await ui("document.querySelector('.view-slot').getBoundingClientRect().right")
+          return Math.abs(overlay.x - shell.x) <= 1 && Math.abs(overlay.width - edge) <= 1
+        }
+        await waitFor(insideWorkspace, 3000, '指针层只覆盖左侧浏览区')
+        await ui("document.querySelector('.sidebar').style.width='480px'")
+        await waitFor(insideWorkspace, 3000, 'AI 指针层随分隔线移动')
+        await ui("document.querySelector('.sidebar').style.width=" + settings.get().sidebarWidth + " + 'px'")
+        await waitFor(insideWorkspace, 3000, 'AI 指针层还原')
+        const menuState = () => pointer!.webContents.executeJavaScript(`(() => {
+          const root = document.getElementById('display-preview')
+          return { open: root.classList.contains('open'), items: Array.from(root.querySelectorAll('.selected'), e => e.textContent) }
+        })()`)
+        const display = await request('browser_viewport', { tab, zoom: 115 })
+        assert(display.ok && (await display.json() as {zoom:number}).zoom === 115, '显示设置实际应用')
+        const preview = await menuState()
+        assert(!preview.open && preview.items.includes('自定义 · 115%'), '三点菜单演示自定义缩放后关闭')
+        assert((await request('browser_viewport', { tab, mode: 'window', zoom: 100 })).ok, '重置显示')
+        assert((await menuState()).items.includes('恢复默认显示'), '模拟菜单选中恢复默认显示')
+        const denied = await request('history_list', {})
+        assert(!denied.ok && (await denied.text()).includes('用户未授权'), '浏览记录默认拒绝且提示未授权')
+        browser.history.visit(A+'/history-example/one?token=private-test#hidden','历史样例一')
+        browser.history.visit(A+'/history-example/two','历史样例二')
+        await setHistory(true)
+        assert(!(await state()).fullVault, '浏览记录授权不授予密码箱')
+        const records = await (await request('history_list',{ query:'历史样例',limit:1 })).json() as any
+        assert(records.hasMore && records.items.length===1 && records.items[0].title==='历史样例二','授权后可按标题搜索并分页')
+        const historyId = browser.activeTab!.id
+        assert(browser.activeTab?.historyPage==='ai' && await has('.browser .history-view') &&
+          await has('.sidebar .ai-view') && !(await has('.history-view .remove')), '只读历史页独立于侧栏')
+        assert(await ui("document.querySelector('.history-view input').value")==='历史样例','AI 搜索框显示关键词')
+        await screenshot('ai-history-page.png')
+        const next = await (await request('history_list',{ query:'history-example',offset:1 })).json() as any
+        assert(next.items[0].url===A+'/history-example/one' && next.items[0].visitedAt>0,'网址不含查询参数及片段')
+        assert(browser.activeTab!.id===historyId, '连续搜索复用内部标签页')
+        await request('app_status', {})
+        assert(browser.activeTab!.id===tab && !browser.tabsState().tabs.some(t=>t.historyPage), '非历史操作关闭 AI 历史页')
+        const manual = browser.openHistory('user')
+        browser.activateTab(tab)
+        const testVisit=browser.history.visit(A+'/fixtures/empty.html','打开测试记录')
+        const result=await request('history_list',{ query:'打开测试记录' })
+        assert(result.ok && !(await request('history_open',{ id:next.items[0].id })).ok,'不可打开本页之外的记录')
+        const jumped=await request('history_open',{ id:testVisit })
+        assert(jumped.ok,'打开已查询的记录')
+        const opened=(await jumped.json() as {id:number}).id
+        await waitFor(()=>browser.activeTab?.wc.getURL()===A+'/fixtures/empty.html',5000,'记录跳转')
+        const ordinary=await (await request('browser_tabs',{})).json() as {id:number}[]
+        assert(!ordinary.some(t=>t.id===manual.id) && browser.activeTab?.id===opened &&
+          browser.tabsState().tabs.filter(t=>t.historyPage).length===1,'仅关闭 AI 历史页并保留人工标签')
+        browser.closeTab(opened)
+        browser.closeTab(manual.id)
+        browser.activateTab(tab)
+        await request('history_list',{query:'历史样例'})
+        await setHistory(false)
+        assert(browser.activeTab?.id===tab && await has('.sidebar .ai-view'),'撤权关闭临时页且不切换侧栏')
+        assert(!(await request('history_list',{})).ok, '撤销后停止读取')
         assert((await request('browser_scroll',{tab,pixels:3})).status===200,'无需另行授权操作')
         assert((await fetch(ai.url+'/api/v1/tools')).status===401,'未认证请求拒绝')
         assert((await fetch(ai.url+'/api/v1/tools',{headers:{Origin:'https://example.org',Authorization:'Bearer '+secret}})).status===403,'拒绝网页请求')
@@ -503,7 +588,155 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         await screenshot('ai-control.png')
         await fs.writeFile(join(outDir,'ready.json'),JSON.stringify({url:ai.url,file,tab}))
         await waitFor(()=>existsSync(join(outDir,'complete')),340000,'等待本地客户端验证')
+        await open(A + '/fixtures/empty.html')
+        await wc.executeJavaScript(`document.body.innerHTML =
+          '<section><h2>Control panel</h2><button style="position:absolute;left:20px;top:80px;width:100px;height:50px" aria-label="Diagram"><svg width="80" height="35"><path d="M0 0H80V35H0Z"></path></svg></button>' +
+          '<button style="position:absolute;left:160px;top:80px;width:100px;height:50px">Second</button><h3 id="answer">Ready</h3></section>'
+          const buttons = document.querySelectorAll('button')
+          buttons[0].onclick=()=>{answer.innerText="Passed";buttons[0].setAttribute('aria-pressed','true')}
+          buttons[1].onclick=()=>{answer.innerText="Second clicked"}
+          buttons[0].onmouseenter=()=>{answer.innerText="First tooltip"}
+          buttons[1].onmouseenter=()=>{answer.innerText="Second tooltip"};void 0
+        `)
+        const inspect = async (op:string,args:object={})=>{
+          const res=await request(op,{tab,...args})
+          const data=await res.json() as any
+          assert(res.ok,op+' '+data.error)
+          return data
+        }
+        const invalid=await (await request('browser_open',{typo:1})).json() as any
+        assert(invalid.code==='INVALID_ARGUMENT'&&invalid.unknown.includes('typo'),'参数诊断')
+        const hit=await inspect('page_hit_test',{x:70,y:105})
+        assert(hit.target.tag==='path' && hit.clickableAncestor.label==='Diagram','SVG 反查')
+        const matches=await inspect('page_find',{queries:['Control','Second'],controls:true})
+        assert(matches.matches[1].elements.length===1 && matches.snapshot,'文字可定位控件')
+        assert(matches.matches.every((m:any)=>m.at>=0),'多词查询')
+        const located=await inspect('page_locate',{role:'button',label:'Diagram',within:'Control panel',region:'left'})
+        assert(located.elements.length===1,'局部定位')
+        const probes=await inspect('mouse_probe',{points:[[70,105],[210,105]],waitMs:150})
+        assert(probes[1].addedText.includes('Second tooltip'),'悬停增量')
+        const traced=await inspect('mouse_move',{x:205,y:102,record:true})
+        assert((await inspect('mouse_replay',{traceId:traced.traceId,durationMs:100})).points>0,'回放轨迹')
+        const checkpoint=await inspect('page_checkpoint')
+        assert((await inspect('page_checkpoint',checkpoint)).unchanged,'检查点匹配')
+        const baseline=await inspect('page_diff')
+        const shot=await inspect('browser_screenshot_region',{x:20,y:80,width:100,height:50,scale:2})
+        assert(shot.image.width===200 && shot.jpeg.length>50,'局部截图')
+        const action=await inspect('mouse_click',{imageId:shot.imageId,x:100,y:50,expect:{contains:['Passed']},
+          observe:{diff:true,queries:['Passed'],wait:'text',text:'Passed'}})
+        assert(action.ok && action.observed.diff.addedText.includes('Passed'),'操作回读')
+        assert(!(await inspect('page_checkpoint',checkpoint)).unchanged,'检查点识别变化')
+        const changed=await inspect('page_diff',{from:baseline.stateId})
+        assert(changed.changed.some((e:any)=>e.pressed==='true'),'控件差异')
+        const diffShot=await inspect('browser_screenshot',{from:shot.imageId})
+        assert(diffShot.changed && diffShot.jpeg,'差异截图')
+        const sheet=await inspect('browser_screenshot',{regions:[{x:20,y:80,width:100,height:50},{x:160,y:80,width:100,height:50}],grid:true,numbers:true})
+        assert(sheet.parts.length===2 && sheet.snapshot,'拼图与编号')
+        const seq=await inspect('browser_sequence',{steps:[
+          {action:'mouse_click',imageId:sheet.imageId,x:150,y:49,expect:{contains:['Second clicked']}},
+          {action:'page_assert',expect:{contains:['never appears']}},
+          {action:'mouse_click',x:70,y:105}]})
+        assert(!seq.ok && seq.failedStep===1 && await wc.executeJavaScript("answer.innerText==='Second clicked'"),'批量断言失败即停')
+        const timeout=await inspect('page_ready',{until:'text',text:'never appears',timeoutMs:150})
+        assert(timeout.code==='TIMEOUT'&&!timeout.ready,'等待超时')
+        assert((await inspect('page_ready',{until:'network_idle',stableMs:200})).ready,'网络空闲')
+        const preflight=await request('browser_sequence',{tab,steps:[{action:'mouse_click',x:70,y:105},{action:'mouse_click',x:70}]})
+        assert(!preflight.ok && await wc.executeJavaScript("answer.innerText==='Second clicked'"),'预检失败不执行')
+        const readyState=await inspect('page_ready',{until:'visual_stable',stableMs:150})
+        assert(readyState.ready,'视觉稳定')
+        assert((await (await request('session_stats',{})).json() as any).images>=3,'会话成本')
+        console.log('SVG、筛选、悬停、差异、截图回点、断言与序列通过')
+        await wc.executeJavaScript(`document.body.innerHTML =
+          '<div id="hover" style="cursor:pointer;position:fixed;inset:0 50% 0 0">AI</div>' +
+          '<div id="take" style="position:fixed;inset:0 0 0 50%">user</div>';
+          window.probe={clicks:0, moves:0, wheels:0, releases:0}
+          take.onclick=()=>probe.clicks++
+          take.onmousemove=()=>probe.moves++
+          take.onwheel=e=>{if(e.deltaY)probe.wheels++}
+          window.addEventListener('mouseup',()=>probe.releases++)`)
+        const userPoint = {x: Math.floor(browser.activeTab!.view.getBounds().width * .75), y: 70}
+        const testHover = () => wc.executeJavaScript("document.getElementById('hover').matches(':hover')")
+        const resumeAI = async () => {
+          await click('.pause-ai')
+          await waitFor(async () => !(await state()).pauseReason, 2500, '重新接管')
+        }
+        assert((await request('mouse_move', {tab, x:60, y:70})).ok, '移动到悬停目标')
+        await waitFor(testHover, 2500, '原生悬停')
+        await waitFor(() => pointer!.webContents.executeJavaScript("document.querySelector('#pointer svg').dataset.shape === 'hand'"), 2500, '手型指针')
+        wc.sendInputEvent({type:'mouseMove', ...userPoint})
+        await sleep(180)
+        assert(await testHover() && !(await wc.executeJavaScript('probe.moves')), '用户悬停不穿透')
+        for (const type of ['mouseDown','mouseUp'] as const)
+          wc.sendInputEvent({ type, ...userPoint, button:'left', clickCount:1 })
+        await waitFor(async () => (await state()).pauseReason === 'interrupted' &&
+          await wc.executeJavaScript('probe.clicks === 1'), 2500, '首次点击接管且只生效一次')
+        await resumeAI()
+        wc.sendInputEvent({type:'mouseWheel', ...userPoint, deltaY:-100, deltaX:0, canScroll:true})
+        await waitFor(async () => (await state()).pauseReason === 'interrupted' &&
+          await wc.executeJavaScript('probe.wheels === 1'), 2500, '首个滚轮接管')
+        await resumeAI()
+        const overlay = (code: string) => pointer!.webContents.executeJavaScript(code)
+        const hint = () => overlay("document.getElementById('key-label').textContent")
+        const badge = () => overlay("document.querySelector('#pointer b').textContent")
+        await wc.executeJavaScript(`
+          window.down = []; window.up = []
+          window.addEventListener('keydown', e => down.push([e.key,e.ctrlKey,e.shiftKey]))
+          window.addEventListener('keyup', e => up.push(e.key))
+          window.addEventListener('mousemove',e=>{ if(e.shiftKey && e.buttons) probe.shiftDrag=true })
+        `)
+        const chord = await request('keyboard_press', {tab, keys:['Ctrl','Shift','A'], holdMs:130})
+        assert(chord.ok && !(await state()).pauseReason,'组合键不打断')
+        await waitFor(() => wc.executeJavaScript("down.some(([k,c,s])=>k.toLowerCase()==='a'&&c&&s)&&up.length===3"), 2000, '组合键按下和释放')
+        assert(await hint() === 'Ctrl + Shift + A', '组合键浮层')
+        assert(await overlay(`(() => {const r=document.getElementById('keyboard').getBoundingClientRect()
+          return r.right<=innerWidth && r.bottom<=innerHeight && r.right>innerWidth-18 && r.bottom>innerHeight-18})()`), '失焦键盘右下角')
+        assert((await request('keyboard_down',{tab,keys:['Shift'],holdMs:4000})).ok,'持续按住')
+        assert((await request('mouse_drag',{tab,x:50,y:50,toX:150,toY:70})).ok, '组合拖动')
+        assert(await wc.executeJavaScript('probe.shiftDrag') && await hint()==='Shift', '按住修饰键拖动')
+        assert(await badge()==='左键拖动','拖动标签')
+        await request('keyboard_up',{tab})
+        await request('keyboard_down',{tab, keys:['B'],holdMs:180})
+        await waitFor(() => wc.executeJavaScript("up.some(k=>k.toLowerCase()==='b')"), 2000, '定时松开')
+        await request('keyboard_down',{tab, keys:['D']})
+        assert((await request('mouse_down',{tab,x:60,y:70})).ok, '按住鼠标')
+        await click('.pause-ai')
+        await waitFor(() => wc.executeJavaScript("probe.releases >= 3 && up.some(k=>k.toLowerCase()==='d')"), 2500, '暂停释放键鼠')
+        assert(!(await request('mouse_move',{tab,x:80,y:70})).ok, '暂停禁止鼠标操作')
+        await resumeAI()
+        await wc.executeJavaScript(`document.body.innerHTML =
+          '<input type="range" value="0" id="slider" style="margin:0;position:fixed;left:20px;top:40px;width:300px;height:40px">' +
+          '<div style="user-select:text;cursor:text;position:fixed;left:20px;top:120px;font:24px/40px monospace">select text with mouse</div>'`)
+        const drag = (y: number) => request('mouse_drag',{tab,x:24,y,toX:262,toY:y,durationMs:350})
+        assert((await drag(60)).ok && await wc.executeJavaScript('Number(slider.value)>70'), '原生滑块拖动')
+        assert((await drag(140)).ok && await wc.executeJavaScript("getSelection().toString().includes('text')"), '原生拖动选字')
+        await waitFor(() => pointer!.webContents.executeJavaScript("document.querySelector('#pointer svg').dataset.shape === 'ibeam'"), 2500, '文本指针')
+        for (const [op, options, label] of [
+          ['mouse_click', {}, '左击'], ['mouse_click', {button:'right'}, '右击'],
+          ['mouse_click', {count:2}, '左双击'], ['mouse_click', {button:'right',count:2}, '右双击'],
+          ['mouse_click', {button:'middle'}, '按下滚轮'], ['mouse_click', {holdMs:360}, '左长按'],
+          ['mouse_wheel', {deltaY:100}, '向下滚动']
+        ] as const) {
+          assert((await request(op,{tab,x:80,y:210,...options})).ok, '鼠标操作 ' + label)
+          await waitFor(async () => (await badge())===label, 600, '鼠标提示 ' + label)
+        }
+        await waitFor(async () => (await badge())==='AI', 2000, '恢复默认标记')
+        await wc.executeJavaScript(`document.body.innerHTML='<textarea style="position:fixed;bottom:0;right:0;width:120px;height:40px"></textarea>'`)
+        const controls = await (await request('page_snapshot',{tab})).json() as any
+        const keyTarget = {tab, snapshot:controls.snapshot, element:controls.elements[0].id}
+        const longText = '长文本预览'.repeat(35)
+        assert((await request('browser_type',{...keyTarget,text:longText})).ok,'注入长文本')
+        assert(Array.from(await hint()).length===100 && (await hint()).endsWith('…'),'键盘预览长度')
+        assert(await overlay(`(() => {const r=document.getElementById('keyboard').getBoundingClientRect()
+          return r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
+          document.getElementById('key-label').offsetHeight<=72})()`), '预览最多四行且不越界')
+        assert(await wc.executeJavaScript("document.querySelector('textarea').value.length")===longText.length, '完整输入')
+        assert((await request('browser_key',{...keyTarget,key:'Enter'})).ok && await hint()==='Enter', '回车浮层')
+        await wc.executeJavaScript("document.body.insertAdjacentHTML('afterbegin','<input type=password>')")
+        assert((await request('browser_type',{...keyTarget,text:'private-fixture'})).ok &&
+          (await hint())==='受保护输入','敏感页面不预览文本')
         await open(A+'/fixtures/login.html')
+        assert(!(await request('keyboard_press',{tab,keys:['Enter']})).ok,'登录页键盘保护')
+        assert(!(await request('mouse_click', {tab, x:5, y:5})).ok, '登录页禁止原生坐标输入')
         assert(await has('.ai-view .add-password'),'关闭密码管理时仍可手动新增')
         await ui("window.api.invoke('settings.update',{passwordManagerEnabled:true})")
         await ui("window.api.invoke('password.save',"+JSON.stringify(A)+",'sample','fictional-only')")
@@ -517,6 +750,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         await sleep(200)
         browser.send('show-view','ai')
         await waitFor(()=>has('.ai-view .vault:not(:disabled)'),4000,'密码箱授权按钮')
+        await click('.site-vault')
+        await waitFor(async () => !!(await state()).vaultOrigin, 3000, '指定网站授权')
+        assert((await request('vault_options',{tab})).ok, '网站授权允许查询')
         await click('.ai-view .vault')
         await waitFor(async()=>(await state()).oneTimeTab===tab,3000,'单次授权')
         const fillResult=await request('vault_fill',{tab})
@@ -567,10 +803,79 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         await open(B+'/media/sample.mp4')
         assert((await request('page_text',{tab})).ok,'跨站后无需重新授权')
         assert(!(await request('vault_fill',{tab})).ok,'未授权密码箱仍不可调用')
-        await click('.ai-view .toggle')
+        await setHistory(true)
+        const status = async () => (await (await request('app_status', {})).json()) as any
+        const interrupt = () => {
+          const wc = browser.activeTab!.wc
+          wc.sendInputEvent({ type: 'keyDown', keyCode: 'Shift' })
+          wc.sendInputEvent({ type: 'keyUp', keyCode: 'Shift' })
+        }
+        const shellClick = async (selector: string) => {
+          const shell = browser.window!.webContents
+          const point = await ui(`(() => {
+            const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
+          })()`)
+          shell.focus()
+          for (const type of ['mouseDown', 'mouseUp'] as const)
+            shell.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 })
+          await sleep(150)
+        }
+        const sidebarInput = async () => {
+          await shellClick('.sidebar .connection strong')
+          const shell = browser.window!.webContents
+          await ui("document.querySelector('.ai-view .toggle').focus()")
+          for (const type of ['keyDown', 'keyUp'] as const)
+            shell.sendInputEvent({ type, keyCode: 'A', modifiers: ['control'] })
+          await sleep(150)
+        }
+        await ui("document.querySelector('.ai-view').scrollTop = 0")
+        await sidebarInput()
+        assert(!(await state()).pauseReason, '右侧点击和快捷键不打断')
+        await shellClick('.omnibox-input')
+        await waitFor(async () => (await state()).pauseReason === 'interrupted', 2500, '左侧地址栏打断')
+        const deadline = (await state()).pauseUntil
+        await sidebarInput()
+        assert((await state()).pauseUntil === deadline, '右侧操作不重置倒计时')
+        await click('.pause-ai')
+        await waitFor(() => has('.workspace.ai-running'), 2500, '恢复浏览区')
+        assert(await has('.workspace.ai-running .status-bar.running'), '运行中显示边框和底栏')
+        await click('.pause-ai')
+        await waitFor(() => has('.status-bar.paused'), 2500, '手动暂停')
+        const manualPause = await status()
+        assert(!(await request('browser_sequence',{tab,steps:[{action:'mouse_click',x:70,y:105}]})).ok,'暂停不允许序列')
+        assert(!(await request('mouse_probe',{tab,points:[[70,105]]})).ok,'暂停不允许悬停探测')
+        assert(manualPause.pauseReason === 'manual' && !manualPause.actions && manualPause.onExpiry === 'stop', '主动暂停状态')
+        assert(!await has('.workspace.ai-running'), '暂停时移除边框')
+        interrupt()
+        assert((await request('browser_tabs', {})).ok && (await request('browser_viewport', {tab})).ok, '暂停保留读取')
+        assert(!(await request('browser_viewport', {tab, zoom: 110})).ok, '暂停禁止缩放')
+        assert((await status()).pauseUntil === manualPause.pauseUntil, '操作不延长手动暂停')
+        await click('.pause-ai')
+        await waitFor(() => has('.workspace.ai-running'), 2500, '手动恢复')
+        interrupt()
+        await waitFor(async () => (await state()).pauseReason === 'interrupted', 3000, '用户打断')
+        const auto = await status()
+        assert(auto.onExpiry === 'resume' && auto.remainingSeconds <= 15, '打断状态')
+        assert(!(await request('browser_close',{tab})).ok, '打断禁止关闭标签')
+        interrupt()
+        await waitFor(async () => (await state()).pauseUntil > auto.pauseUntil, 2500, '打断续期')
+        if (process.env.VD_TEST_PAUSE_TIMEOUT === '1') {
+          await waitFor(() => has('.workspace.ai-running'), 18000, '打断后自动恢复')
+          await click('.pause-ai')
+          await waitFor(async () => !(await state()).url, 125000, '手动暂停自动关闭')
+        } else await click('.ai-view .toggle')
         await waitFor(async()=>!(await state()).url,3000,'停止 API')
+        assert((await state()).historyAllowed, '关闭服务保留浏览记录授权')
+        await setHistory(false)
+        await setHistory(true)
+        assert(!(await state()).url, '离线授权不启动服务')
         assert(!existsSync(join(app.getPath('userData'),file)),'令牌文件已清除')
         assert(await fetch(ai.url+'/api/v1/tools').then(()=>false,()=>true),'端口已关闭')
+        await click('.full-vault')
+        await click('.confirm-full')
+        await waitFor(async () => (await state()).fullVault, 3000, '离线完全授权')
+        assert(!(await state()).url, '授权不启动服务')
         return '普通页、无痕隔离、多域名、任意域名、单次与完全授权、撤权、停用均正常'
       }finally{await ui("window.api.invoke('ai.change','stop')")}
     },390000)
@@ -686,23 +991,25 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
   await step('侧边栏：活动栏五个页面、地址栏浏览记录、收起与展开', async () => {
     const button = '.activity-bar .entry'
     const expanded = viewWidth()
-    await click(`${button}:nth-child(2)`)
+    await click(`${button}:first-child[aria-label="AI 控制"]`)
+    await waitFor(() => has('.ai-view'), 5000, '首个入口打开 AI 控制页')
+    await click(`${button}[aria-label="下载任务"]`)
     await waitFor(() => has('.downloads-view'), 5000, '下载页面')
     await screenshot('03-downloads-empty.png')
-    await click(`${button}:nth-child(3)`)
+    await click(`${button}[aria-label="转写"]`)
     await waitFor(() => has('.transcribe-view .model-select'), 5000, '转写页面')
     assert((await text('.transcribe-view .view-header h2')) === '转写', '转写页标题')
     // 还没有任何转写：显示引导，以及可以用的识别模型
     assert(await has('.transcribe-view .empty-state'), '没有记录时应显示引导')
     assert(/SenseVoice/.test(await text('.transcribe-view .model-select')), '应能选到 SenseVoice 模型')
     await screenshot('03b-transcribe-empty.png')
-    await click(`${button}:nth-child(5)`)
+    await click(`${button}[aria-label="设置"]`)
     await waitFor(() => has('.settings-view'), 5000, '设置页')
     assert(await has('.toolbar .omnibox + .open-history'), '浏览记录紧邻地址栏右侧')
     assert(!(await has('.settings-view .open-history, .activity-bar .fa-clock-rotate-left')), '其他位置不重复')
     await click('.open-history')
     await waitFor(() => has('.history-view .close-history'), 5000, '浏览记录页面')
-    assert(!(await has('.activity-bar .active .fa-gear')), '浏览记录不高亮设置')
+    assert(await has('.settings-view') && await has('.browser .history-view'), '内部历史页不改变设置侧栏')
     await click('.close-history')
     await waitFor(async () => (await has('.settings-view h2')) && (await has('.settings-view .path')), 5000, '设置页面')
     assert((await text('.settings-view h2')) === '设置', '设置页标题')
@@ -710,20 +1017,20 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     assert(await ui("document.querySelectorAll('.settings-view [data-model]').length === 6"), '设置中应列出六个模型')
     await screenshot('04-settings.png')
 
-    await click(`${button}:nth-child(1)`)
+    await click(`${button}[aria-label="当前页面视频"]`)
     await waitFor(() => has('.videos-view .card'), 5000, '视频页面')
-    const badge = await text(`${button}:nth-child(1) .badge`)
+    const badge = await text(`${button}[aria-label="当前页面视频"] .badge`)
     assert(badge === '3', `角标应显示 3，实际「${badge}」`)
 
     // 与 VS Code 一致：再次点击当前页面的图标会收起侧边栏。
-    await click(`${button}:nth-child(1)`)
+    await click(`${button}[aria-label="当前页面视频"]`)
     await waitFor(() => viewWidth() > expanded + 200, 5000, '收起后页面视图变宽')
     const collapsed = viewWidth()
     await click('.open-history')
     await waitFor(() => has('.history-view'), 5000, '从收起状态打开历史')
     await click('.open-history')
     await waitFor(async () => !(await has('.sidebar')), 5000, '再次点击恢复收起状态')
-    await click(`${button}:nth-child(1)`)
+    await click(`${button}[aria-label="当前页面视频"]`)
     await waitFor(() => Math.abs(viewWidth() - expanded) < 2, 5000, '展开后恢复原宽度')
     return `展开 ${Math.round(expanded)}px，收起 ${Math.round(collapsed)}px`
   })
@@ -1845,6 +2152,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     await open(loginPage, 350)
     await hit()
     assert(await normal.wc.executeJavaScript(empty), '删除后不能填充')
+    browser.toggleHistory()
     browser.closeTab(normal.id)
     browser.send('show-view', 'videos')
     return '账号及密码框选择、多账号切换、同名更新、隔离与删除均通过'
@@ -1982,7 +2290,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     assert(await normal.wc.executeJavaScript("localStorage.getItem('mode') === 'normal'"), '普通会话未受影响')
     const rows = () => browser.history.list().filter(row => row.url.startsWith(url))
     assert(rows().length === 2, '仅记录普通页')
-    browser.send('show-view', 'history')
+    browser.toggleHistory()
     await waitFor(() => has('.history-view .visit'), 5000, '记录列表')
     await type('.history-view input[type=search]', 'historymarker')
     const period = (value: string) => ui(`(() => {

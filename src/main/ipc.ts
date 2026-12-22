@@ -241,11 +241,18 @@ export function registerIpc(deps: IpcDeps): void {
   }
 
   const sendHandlers: SendHandlers = {
+    'history.toggle': () => browser.toggleHistory(),
+    'history.visit': (id) => {
+      if (!browser.activeTab?.historyPage || !Number.isSafeInteger(id)) return
+      const record = browser.history.byId(id)
+      if (record) browser.newTab(record.url)
+    },
     'tabs.private': () => void browser.newTab(undefined, { incognito: true }),
     'tabs.create': (url) => {
       if (typeof url === 'string' && url) browser.newTab(url, { incognito: browser.activeTab?.incognito })
       else browser.newTab()
     },
+    'tabs.move': (id, target) => browser.moveTab(id, target),
     'tabs.close': (id) => browser.closeTab(Number(id)),
     'tabs.activate': (id) => browser.activateTab(Number(id)),
     'nav.go': (input) => browser.navigate(String(input ?? '')),
@@ -259,6 +266,7 @@ export function registerIpc(deps: IpcDeps): void {
         browser.setSlotRect({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
       }
     },
+    'view.menu': () => browser.showViewportMenu(),
     'view.focus': () => browser.focusActiveView(),
     'videos.rescan': () => browser.rescan()
   }

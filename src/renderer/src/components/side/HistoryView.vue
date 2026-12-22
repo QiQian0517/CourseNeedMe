@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
-import type { HistoryEntry } from '@shared/types'
-import { setView } from '../../store'
+import type { HistoryEntry, TabInfo, EventApi } from '@shared/types'
+const props = defineProps<{ page: TabInfo }>()
+const managed = props.page.historyPage === 'ai'
+const preview = shallowRef<EventApi['history-preview']>()
+let animation = 0
 import SideHeader from './SideHeader.vue'
 
 const api = window.api
@@ -29,10 +32,31 @@ async function refresh(): Promise<void> {
     error.value = '无法读取浏览记录，请稍后重试'
   }
 }
-const off = api.on('history-changed', refresh)
+const off = managed ? api.on('history-preview', data => {
+  if (data.tab !== props.page.id) return
+  window.clearInterval(animation)
+  const query = data.query
+  const showResults = () => {
+    preview.value = data
+    entries.value = data.items
+  }
+  if (keyword.value === query) return showResults()
+  preview.value = undefined
+  entries.value = []
+  keyword.value = ''
+  let length = 0
+  animation = window.setInterval(() => {
+    length += Math.max(1, Math.ceil(query.length / 12))
+    keyword.value = query.slice(0, length)
+    if (length >= query.length) {
+      window.clearInterval(animation)
+      showResults()
+    }
+  }, 25)
+}) : api.on('history-changed', refresh)
 const clock = window.setInterval(() => { now.value = Date.now() }, 15000)
-onUnmounted(() => { off(); window.clearInterval(clock) })
-void refresh()
+onUnmounted(() => { off(); window.clearInterval(clock); window.clearInterval(animation) })
+if (!managed) void refresh()
 
 const range = computed(() => {
   if (period.value === 'custom') {
@@ -45,6 +69,7 @@ const range = computed(() => {
   return [from, Infinity]
 })
 const matches = computed(() => {
+  if (managed) return entries.value
   if (!range.value) return []
   const [from, to] = range.value
   const q = keyword.value.trim().toLowerCase()
@@ -59,7 +84,7 @@ function day(time: number): string {
   return new Date(time).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
 }
 async function clear(): Promise<void> {
-  if (busy.value || !pending.value.length) return
+  if (managed || busy.value || !pending.value.length) return
   busy.value = true
   try {
     await api.invoke('history.clear', pending.value)
@@ -74,14 +99,19 @@ async function clear(): Promise<void> {
 </script>
 
 <template>
-  <section class="history-view">
-    <SideHeader title="浏览记录" subtitle="仅保存在本机，无痕页不记录">
-      <button class="icon-btn close-history" title="关闭浏览记录" aria-label="关闭浏览记录" @click="setView('history')">
+  <section class="history-view" :data-history-id="page.id">
+    <SideHeader title="浏览记录" :subtitle="managed ? 'AI 正在查看 · 只读' : '仅保存在本机，无痕页不记录'">
+      <button class="icon-btn close-history" title="关闭浏览记录" aria-label="关闭浏览记录" @click="api.send('tabs.close', page.id)">
         <i class="fa-solid fa-xmark"></i>
       </button>
     </SideHeader>
     <div class="filters">
-      <input v-model="keyword" type="search" aria-label="标题或网址包含" placeholder="标题或网址包含…" />
+      <input v-model="keyword" :readonly="managed" type="search" aria-label="标题或网址包含" placeholder="标题或网址包含…" />
+      <div v-if="managed" class="summary">
+        <span v-if="preview">{{ entries.length ? '第 ' + (preview.offset + 1) + '–' + (preview.offset + entries.length) + ' 条' : '没有匹配的记录' }}</span>
+        <span v-if="preview?.hasMore">还有更多记录</span>
+      </div>
+      <template v-else>
       <select v-model="period" aria-label="时间范围">
         <option value="all">全部时间</option>
         <option value="1">最近 1 小时</option>
@@ -107,19 +137,20 @@ async function clear(): Promise<void> {
           {{ keyword.trim() || period !== 'all' ? '清除匹配记录' : '清除全部记录' }}
         </button>
       </div>
+      </template>
       <span v-if="error" role="alert">{{ error }} <button class="btn" @click="refresh">刷新</button></span>
     </div>
     <div v-if="range" class="records">
-      <p v-if="!matches.length">{{ entries.length ? '没有匹配的记录' : '暂无浏览记录' }}</p>
+      <p v-if="!managed && !matches.length">{{ entries.length ? '没有匹配的记录' : '暂无浏览记录' }}</p>
       <template v-for="(row, index) in matches.slice(0, limit)" :key="row.id">
         <h3 v-if="!index || day(matches[index - 1].visitedAt) !== day(row.visitedAt)">{{ day(row.visitedAt) }}</h3>
-        <div class="visit">
+        <div class="visit" :data-visit-id="row.id">
           <time>{{ new Date(row.visitedAt).toTimeString().slice(0, 5) }}</time>
-          <button class="open" :title="row.url" @click="api.send('tabs.create', row.url)">
+          <button class="open" :title="row.url" @click="api.send('history.visit', row.id)">
             <span>{{ row.title || row.url }}</span>
             <small>{{ row.url }}</small>
           </button>
-          <button class="icon-btn remove" title="删除此条记录" :disabled="!!pending.length" @click="pending = [row.id]">
+          <button v-if="!managed" class="icon-btn remove" title="删除此条记录" :disabled="!!pending.length" @click="pending = [row.id]">
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
@@ -130,9 +161,21 @@ async function clear(): Promise<void> {
 </template>
 
 <style scoped>
-.history-view { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
-.filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
+.history-view { display:flex; flex-direction:column; height:100%; max-width:960px; margin:auto;
+  padding:clamp(8px, 2vw, 24px); overflow:auto; color:var(--text); }
+.history-view :deep(.view-header) { background:transparent; border:0; align-items:center; }
+.history-view :deep(h2) { font-size:22px; }
+.history-view :deep(.subtitle) { margin-top:5px; }
+.filters input[type=search] { padding:11px 14px; font-size:14px; border-radius:10px; }
+.filters input:focus { outline:2px solid var(--accent); }
+.visit .open { padding:12px 4px; font-size:14px; }
+.visit time { min-width:42px; font-variant-numeric:tabular-nums; }
+.records { flex:1; }
+.records h3 { color:var(--accent); font-size:13px; margin:22px 0 8px; }
+.visit { border-radius:6px; padding:0 8px; }
+.filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
 input, select { min-width: 0; padding: 7px; color: var(--text); background: var(--input-bg); border: 1px solid var(--border); border-radius: 6px; }
+.summary, .confirm, .filters label, .filters small { grid-column:1 / -1; }
 label, .summary, .visit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 label input { flex: 1; }
 .remove, [role=alert] { color: var(--danger); }
