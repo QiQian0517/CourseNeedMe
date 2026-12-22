@@ -1062,7 +1062,14 @@ export class Automation {
         this.browser.send('ai-address', { id: tab.id, url: dest.origin + dest.pathname })
         await delay(510)
         this.guard()
-        if (this.api !== api || this.browser.activeTab !== tab || !this.browser.isHomeUrl(tab.wc.getURL()))
+        // A cold renderer can still be on the initial blank document after the animation.
+        const deadline = performance.now() + 5000
+        while (this.api === api && this.browser.activeTab === tab && !tab.wc.isDestroyed() &&
+               ['', 'about:blank'].includes(tab.wc.getURL()) && performance.now() < deadline) {
+          await delay(40)
+          this.guard()
+        }
+        if (this.api !== api || this.browser.activeTab !== tab || tab.wc.isDestroyed() || !this.browser.isHomeUrl(tab.wc.getURL()))
           throw Error('标签页已变化，取消跳转')
         this.browser.navigate(dest.href)
         return { id: tab.id }
