@@ -45,8 +45,12 @@ module.exports = (test, fixture = false) => {
         if (page && !page.isLoadingMainFrame() && page.mainFrame.origin === origin &&
             await page.executeJavaScript("document.readyState === 'complete'")) {
           // A committed document may still have no compositor surface under Xvfb.
-          const first = await page.capturePage()
-          if (!first.isEmpty()) return page
+          try {
+            const first = await page.capturePage()
+            if (!first.isEmpty()) return page
+          } catch (e) {
+            if (e.message !== 'UnknownVizError') throw e
+          }
         }
         await wait(50)
       }

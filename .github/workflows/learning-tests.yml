@@ -45,4 +45,5 @@ jobs:
           npm run test:workflow:media
       - name: Linux desktop checks
         if: runner.os == 'Linux'
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:learning
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" npm run test:learning
