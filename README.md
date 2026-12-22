@@ -19,6 +19,8 @@
 | macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 | macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/CourseNeedMe-2.0.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
+**Mac 首次打开被拦截？** 查看 [Mac 安全验证指南（中英文图解）](docs/mac-security.md)，核对安装包并找到「仍要打开」（Open Anyway）。
+
 [查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.0.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.0.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
