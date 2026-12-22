@@ -875,6 +875,7 @@ export class Automation {
       return result
     }
     return {check,dom,pending:()=>pending(wc.session,wc.id),
+      repaint:()=>{check();wc.invalidate()},
       subscribe:listener=>{
         check()
         wc.beginFrameSubscription(false,image=>{if(!image.isEmpty())listener(image)})

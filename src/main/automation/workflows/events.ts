@@ -6,6 +6,7 @@ export interface Host {
   check: () => void
   dom: (op: string, args: any, frame?: number) => Promise<any>
   subscribe: (listener: (image: NativeImage) => void) => () => void
+  repaint: () => void
   inspect: () => Promise<any>
   screenshot: () => Promise<{ image: NativeImage; viewport: any }>
   area: (b: Obj) => Promise<any>
@@ -324,7 +325,10 @@ export class Listeners {
       ? { image: presented.image, viewport: await this.host.inspect() }
       : await this.host.screenshot()
     this.assert()
-    const time = presented?.time ?? this.incoming[0]?.time ?? this.now()
+    // A fallback grab can finish after older compositor frames have queued.
+    // Never process the newer screenshot first and then replay old color edges.
+    if (!presented && this.incoming.length) return
+    const time = presented?.time ?? this.now()
     if (!initial) this.stats.maxGapMs = Math.max(this.stats.maxGapMs, time - this.last)
     this.stats.samples++
     this.last = time
@@ -353,6 +357,7 @@ export class Listeners {
     }
   }
   private async camera() {
+    let lastRepaint = -Infinity
     while (!this.closed) {
       const wait = Math.max(1, Math.min(90, Math.min(...this.next.values()) - this.now()))
       if (!this.incoming.length)
@@ -371,8 +376,12 @@ export class Listeners {
       this.assert()
       const next = this.incoming.shift()
       if (next) await this.sample(false, next)
-      else if (this.off && this.now() - this.last < 120) {
-        // No presentation since the last sample. Keep the compositor free for short changes.
+      else if (this.off && this.now() - this.last < 350) {
+        // Prefer a repaint through the same ordered stream on stationary pages.
+        if (this.now() - this.last >= 90 && this.now() - lastRepaint >= 90) {
+          this.host.repaint()
+          lastRepaint = this.now()
+        }
         for (const b of this.buffers)
           if ((this.next.get(b.id) ?? 0) <= this.now())
             this.next.set(b.id, this.now() + Math.min(50, 1000 / (b.fps ?? 10)))
