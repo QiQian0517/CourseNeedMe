@@ -38,7 +38,18 @@ module.exports = (test, fixture = false) => {
     }
     await raw('browser_tabs')
 
+    async function waitForPage(url) {
+      const origin = new URL(url).origin
+      for (let i = 0; i < 200; i++) {
+        const page = require('electron').webContents.getAllWebContents().find((w) => w.getURL() === url)
+        if (page && !page.isLoadingMainFrame() && page.mainFrame.origin === origin &&
+            await page.executeJavaScript("document.readyState === 'complete'")) return page
+        await wait(50)
+      }
+      throw Error('Local fixture did not finish loading')
+    }
     const ctx = {
+      waitForPage,
       assert,
       fs,
       path,
@@ -68,10 +79,7 @@ module.exports = (test, fixture = false) => {
     await new Promise((r) => server.listen(0, '127.0.0.1', r))
     const url = 'http://127.0.0.1:' + server.address().port + '/'
     const tab = (await raw('browser_open', { url })).id
-    await wait(500)
-    const page = require('electron')
-      .webContents.getAllWebContents()
-      .find((w) => w.getURL() === url)
+    const page = await waitForPage(url)
     const js = (code) => page.executeJavaScript(code, true)
     const start = (definition, extra = {}) =>
       raw('workflow_run', { tab, definition: { schemaVersion: 1, ...definition }, ...extra })

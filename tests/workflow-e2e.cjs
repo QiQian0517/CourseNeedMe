@@ -15,7 +15,7 @@ require('./learning-harness.cjs')(async (ctx) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const url = 'http://127.0.0.1:' + server.address().port + '/'
   const tab = (await raw('browser_open', { url })).id
-  await wait(500)
+  await ctx.waitForPage(url)
   const help = await raw('workflow_help')
   let definition
   for (const card of help.templates) {

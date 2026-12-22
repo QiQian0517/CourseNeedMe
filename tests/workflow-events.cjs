@@ -20,10 +20,7 @@ require('./learning-harness.cjs')(async (ctx) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const url = 'http://127.0.0.1:' + server.address().port + '/'
   const tab = (await raw('browser_open', { url })).id
-  await wait(450)
-  const page = require('electron')
-    .webContents.getAllWebContents()
-    .find((w) => w.getURL() === url)
+  const page = await ctx.waitForPage(url)
   const js = (code) => page.executeJavaScript(code, true)
   const start = async (d) => {
     const { runId } = await raw('workflow_run', { tab, definition: { schemaVersion: 1, ...d } })

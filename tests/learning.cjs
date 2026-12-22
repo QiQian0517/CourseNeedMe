@@ -50,8 +50,9 @@ require('./learning-harness.cjs')(async (ctx) => {
     assert.equal((await raw('memory_find', { query: '待删除' })).total, 0)
     const server = ctx.serve((_, res) => res.end('<!doctype html><p>Independent test</p>'))
     await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
-    const tab = (await raw('browser_open', { url: 'http://127.0.0.1:' + server.address().port + '/' })).id
-    await wait(450)
+    const url = 'http://127.0.0.1:' + server.address().port + '/'
+    const tab = (await raw('browser_open', { url })).id
+    await ctx.waitForPage(url)
     const plan = cards.items.find((c) => c.kind === 'workflow')
     const job = await raw('workflow_run', { id: plan.id, tab })
     assert.equal((await raw('workflow_status', { runId: job.runId, waitMs: 1000 })).state, 'completed')
