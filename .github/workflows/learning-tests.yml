@@ -31,6 +31,10 @@ jobs:
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
           pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=cnm rate=48000 channels=2
+          pactl set-default-sink cnm
+          pactl list short sinks
+          echo "PULSE_LATENCY_MSEC=20" >> "$GITHUB_ENV"
       - name: Native desktop checks
         if: runner.os != 'Linux'
         run: npm run test:learning

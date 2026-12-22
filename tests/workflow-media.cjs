@@ -8,6 +8,13 @@ require('./learning-harness.cjs')(async (ctx) => {
   await js(
     'let ac=new AudioContext(),o=ac.createOscillator(),gain=ac.createGain();gain.gain.value=0;o.connect(gain);gain.connect(ac.destination);o.start();true',
   )
+  // CI hosts can take seconds to open the output device. Verify the source clock
+  // is actually running before timing capture. Never shift the trigger or the thresholds.
+  await js('ac.resume().then(() => true)')
+  for (let i = 0; i < 100 && !(await js('ac.currentTime > 0.25')); i++) await wait(50)
+  const clock = await js('({state:ac.state, time:ac.currentTime, base:ac.baseLatency, output:ac.outputLatency})')
+  console.log('Web Audio clock', clock)
+  assert(clock.state === 'running' && clock.time > 0.25)
   for (const media of ['video', 'audio']) {
     await js("gain.gain.value=0;flash.style.background='black';true")
     const { runId } = await start({
@@ -46,6 +53,7 @@ require('./learning-harness.cjs')(async (ctx) => {
       Array.from({ length: samples.length / 2 }, (_, i) => Math.abs(samples.readInt16LE(i * 2))).findIndex(
         (x) => x > 120,
       ) / 8
+    assert(audioAt >= 0, JSON.stringify({media, clock, error:'No signal in decoded audio', bytes:samples.length}))
     let videoAt
     if (media === 'video') {
       const frames = decode(file.path, ['-an', '-vf', 'fps=30,scale=1:1', '-pix_fmt', 'gray', '-f', 'rawvideo'])
