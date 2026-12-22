@@ -8,9 +8,11 @@ CPU 路径使用随应用安装的 sherpa-onnx。可选硬件路径要求系统�
 | --- | --- | --- |
 | Windows | DirectML | RTX 3060 Laptop 所在电脑运行 SenseVoice 和 Whisper tiny，通过 |
 | Windows / Linux | CUDA | 依赖本机 CUDA 12 和 cuDNN 9，未实机验证 |
-| macOS | Core ML | 取决于系统和模型算子，未实机验证，系统决定具体计算单元 |
+| macOS | Core ML | Apple M5、macOS 26.6.2、Python 3.12 开发版验证 SenseVoice 和 Whisper tiny，通过。系统决定具体计算单元 |
 
 SenseVoice 使用混合推理，Whisper 加速编码器并保留 CPU 解码。量化模型可能有大量 CPU 计算。硬件路径独立提取特征和解码，输出与 CPU 可能存在差异。其余四款 Whisper 尚未逐一实测。
+
+开发者在 Apple M5 上提供的 v2.3.0 Dev 复测记录中，SenseVoice 和 Whisper tiny 分别执行了 287 和 29 次 Core ML 节点。两款模型都通过取消、无效运行库回退及设置保存检查。终端复测时请保证 python3 优先使用受支持版本，系统 Python 3.9 不适用。该记录不代表其他四款模型或正式安装包的实测结果。
 
 ## 复测
 

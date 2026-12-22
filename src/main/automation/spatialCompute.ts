@@ -8,10 +8,11 @@ const {parentPort,workerData:d}=require('node:worker_threads')
  const rt=Q.newRuntime()
  rt.setMemoryLimit(16777216)
  rt.setMaxStackSize(262144)
- const end=Date.now()+d.ms
- rt.setInterruptHandler(()=>Date.now()>end)
  const vm=rt.newContext()
  try{
+ // Context initialization is host setup, not user code. The outer watchdog still bounds startup.
+ const end=performance.now()+d.ms
+ rt.setInterruptHandler(()=>performance.now()>end)
  const result=vm.evalCode('JSON.stringify((function(input){"use strict";'+(d.spatial?'const {points,items,unit}=input;':'')+'\n'+d.source+'\n})(JSON.parse('+JSON.stringify(d.json)+')))')
  if(result.error){result.error.dispose();throw Error()}
  try{

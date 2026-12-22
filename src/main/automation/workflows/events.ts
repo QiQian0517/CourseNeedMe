@@ -376,9 +376,9 @@ export class Listeners {
       this.assert()
       const next = this.incoming.shift()
       if (next) await this.sample(false, next)
-      else if (this.off && this.now() - this.last < 350) {
+      else if (this.off && this.now() - this.last < 120) {
         // Prefer a repaint through the same ordered stream on stationary pages.
-        if (this.now() - this.last >= 90 && this.now() - lastRepaint >= 90) {
+        if (this.now() - this.last >= 65 && this.now() - lastRepaint >= 65) {
           this.host.repaint()
           lastRepaint = this.now()
         }

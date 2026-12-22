@@ -1,13 +1,14 @@
-## CourseNeedMe v2.3.0
+## CourseNeedMe v2.3.1
 
-本次更新将视频理解、图形与空间操作、自我学习和长期记忆整合到右侧「拓展」。可以逐项开启或关闭。
+- macOS 默认使用 sRGB 合成画面，让 CSS 色值、录屏取样和工作流颜色触发使用相同的色彩空间。此设置仅作用于应用，不会修改显示器设置。需要其他色彩空间时可显式传入 Chromium 的 `--force-color-profile` 参数。
+- 颜色监听优先处理按顺序到达的订阅帧，丢弃与待处理帧重叠的备用截图，降低重复触发风险。
+- 预录片段以录制器实际调用启动的时刻为基准，扣除首帧处理和进程通信造成的计时偏差。播放设备和采集管线仍可能引入延迟。
+- 修复新标签页冷启动慢时，AI 地址栏动画结束后可能误报标签页已变化的问题。用户切换标签页或暂停时仍取消跳转。
+- 脚本执行计时从沙箱初始化后开始，避免较慢机器把初始化时间计入脚本预算。脚本中断限制和外层超时保护仍然生效。
+- 修复通过独立 Electron 测试入口启动时 macOS 找不到图标的问题。验证 JPEG 证据时先转换到 sRGB。
+- Apple M5 开发版已验证 SenseVoice 和 Whisper tiny 的 Core ML 推理。具体计算单元由系统分配。
 
-- **自我学习和长期记忆**　独立保存笔记与可复用工作流。支持检索、分类、修改、版本回滚和跨重启保留。工作流可以监听页面事件、区域变化和颜色，按条件执行、计时和提取结果。短暂画面可能漏采。
-- **网页与画布**　支持连续曲线路径、画布区域分析、场景筛选和视角调整。具体能力取决于网页组件。
-- **截图和音视频**　新增坐标网格、拼图、录制、截取音视频片段及按需取帧。
-- **本地语音识别**　可选 Windows DirectML、Windows/Linux CUDA 或 macOS Core ML，失败后自动使用 CPU。可选运行库从 PyPI 按需安装，需 Python 3.10–3.12 和 pip。CUDA 另需 CUDA 12 与 cuDNN 9。Windows DirectML 已验证 SenseVoice 和 Whisper tiny，其他模型及 CUDA、Core ML 仍待实机验证。小模型使用 CPU 可能更快。
-
-[学习与记忆使用说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.3.0/docs/learning.md) · [硬件加速说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.3.0/docs/asr-hardware.md)
+[学习与记忆使用说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.3.1/docs/learning.md) · [硬件加速说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.3.1/docs/asr-hardware.md)
 
 ### 授权与隐私
 
@@ -19,12 +20,12 @@ AI 服务默认关闭，仅监听本机回环地址。开启后，获得令牌�
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/CourseNeedMe-2.3.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/CourseNeedMe-2.3.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/CourseNeedMe-2.3.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/CourseNeedMe-2.3.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/CourseNeedMe-2.3.1-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/CourseNeedMe-2.3.1-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/CourseNeedMe-2.3.1-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/CourseNeedMe-2.3.1-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.0/SHA256SUMS.txt) · [macOS 首次启动说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.3.0/docs/mac-security.md)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/SHA256SUMS.txt) · [macOS 首次启动说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.3.1/docs/mac-security.md)
 
 ### 第一次转写
 

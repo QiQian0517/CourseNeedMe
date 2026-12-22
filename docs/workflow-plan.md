@@ -1,6 +1,6 @@
 # CourseNeedMe · 自我学习和长期记忆拓展开发计划
 
-Windows Dev 已实现并完成主套件测试。macOS 和 Linux 待验。下文保留原始设计目标，当前行为和限制见[使用说明](learning.md)与[本机验收记录](learning-verification.md)。
+下文保留原始设计目标，当前行为和限制见[使用说明](learning.md)与[跨平台验收记录](learning-verification.md)。
 
 ## 1. 先解决“反应过来时已经晚了”
 
