@@ -2,16 +2,23 @@
   "apiVersion": 1,
   "id": "classic",
   "name": "旧版网页兼容",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "CourseNeedMe",
   "description": "使用 Ruffle 0.8.0 播放旧版 Flash 网页和本地 SWF 文件，按站点启用。",
   "matches": [],
   "files": {
     "LICENSE_MIT": "4de9338a7879c68e911742a7d691f0797ff1ef8d8a6fb978b0c711e258fe959c",
     "NOTICE.md": "e39a2fa3dfd7238f0924f568fabb659ee1a9d95ea6460dbae4bc9b67017a1c71",
-    "player.html": "1e0ad0e6d13072b1dde2c29cc89e5891c4b950641de207d1fd8c8791fa226896",
+    "player.html": "b6e3b410547b4e48df6008e336ad86d3e58e62268e26596c6abfc1a36f17cc8f",
     "ruffle.js": "3abfdeee9373e3ad654973d31cbb255d75dfdcbf44124d5d9882f026d99bc8b7",
     "ruffle_web-wasm_mvp_bg.UMWKJ7EM.wasm": "070f9859d2ebe421388cc437ccf950fe98c344850ba91faf340730a00e14df44",
     "ruffle_web_bg.QDRSAAAZ.wasm": "ab23c8d226603425f4f4b620aa035c64df46dba9e8149e7e33ef54e0a25547cb"
-  }
+  },
+  "keywords": [
+    "Flash",
+    "SWF",
+    "Ruffle",
+    "旧版网页",
+    "兼容模式"
+  ]
 }
