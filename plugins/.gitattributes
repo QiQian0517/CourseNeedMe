@@ -1,0 +1,3 @@
+* -text
+*.wasm binary
+ruffle.js binary

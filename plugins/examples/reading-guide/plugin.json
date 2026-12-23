@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "reading-guide",
+  "name": "阅读标尺示例",
+  "version": "1.0.0",
+  "author": "CourseNeedMe",
+  "description": "在 example.org 的页面上显示跟随鼠标移动的水平标尺。",
+  "matches": ["https://example.org"],
+  "scripts": ["main.js"],
+  "styles": ["style.css"]
+}

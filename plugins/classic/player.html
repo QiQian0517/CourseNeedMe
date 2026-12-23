@@ -1,0 +1,23 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<title>本地 SWF · CourseNeedMe</title>
+<style>body{margin:0;background:#131820;color:white;font:15px system-ui}header{padding:16px;display:flex;gap:20px;align-items:center}main{height:calc(100vh - 78px)}button{border:0;background:#b8e5ff;padding:9px 18px;border-radius:9px;cursor:pointer}span{color:#bed0de}</style>
+<header><button>打开 SWF 文件</button><input type="file" accept=".swf" hidden><span>仅加载本地文件，禁止外部联网</span></header><main></main>
+<script src="ruffle.js"></script><script>
+const input=document.querySelector('input'),statusLine=document.querySelector('span')
+document.querySelector('button').onclick=()=>input.click()
+input.onchange=async()=>{
+  const file=input.files[0]
+  if(!file)return
+  input.value=''
+  try {
+    if(file.size>128*1024*1024)throw Error('请选择不超过 128 MB 的文件')
+    const data=new Uint8Array(await file.arrayBuffer())
+    if(!/^[FCZ]WS$/.test(String.fromCharCode(...data.slice(0,3))))throw Error('文件格式不是 SWF')
+    const p=window.RufflePlayer.newest().createPlayer()
+    p.style.cssText='width:100%;height:100%'
+    document.querySelector('main').replaceChildren(p)
+    statusLine.textContent=file.name
+    await p.ruffle().load({data,allowScriptAccess:false,allowNetworking:'none',openUrlMode:'deny'})
+  }catch(e){statusLine.textContent=e.message}
+}
+</script></html>
