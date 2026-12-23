@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { extensions, enabled, type ExtensionId } from '@shared/extensions'
+import { extensions, extensionLogo, enabled, type ExtensionId } from '@shared/extensions'
 import { settingsViews } from '../../extensions'
 import { store, extensionSettings, toast, errorMessage } from '../../store'
 import SideHeader from './SideHeader.vue'
@@ -25,7 +25,7 @@ async function toggle(id: ExtensionId) {
     <SideHeader title="拓展" subtitle="原生拓展随应用安装，无需单独下载" />
     <article v-for="ext in extensions" :key="ext.id" :data-extension="ext.id">
       <header>
-        <i class="fa-solid" :class="ext.icon"></i>
+        <i :class="[extensionLogo(ext)?.family ?? 'fa-solid', ext.icon]" :style="{ color: extensionLogo(ext)?.color }"></i>
         <strong>{{ ext.name }}</strong>
         <small>原生</small>
         <button role="switch" :aria-label="ext.name" :aria-checked="enabled(store.settings, ext.id)"
@@ -49,6 +49,7 @@ async function toggle(id: ExtensionId) {
 article { margin: 14px; padding: 15px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-bg); }
 header,footer { display: flex; align-items: center; gap: 8px; }
 header i,small { color: var(--accent); }
+header i.fa-brands { color: var(--text-2); }
 header i { font-size: 17px; }
 small { font-size: 11px; background: var(--accent-soft); border-radius: 4px; padding: 2px 5px; }
 p,footer { font-size: 13px; line-height: 1.65; color: var(--text-2); }

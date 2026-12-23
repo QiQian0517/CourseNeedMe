@@ -388,9 +388,9 @@ export async function startTestServer() {
           onwheel="event.preventDefault();this.textContent='wheel '+Math.sign(event.deltaX)+','+Math.sign(event.deltaY)"
           oncontextmenu="event.preventDefault();this.textContent='right click'"
           ondblclick="this.textContent='double click'"
-          onpointerdown="this.dataset.at=Date.now()"
-          onpointerup="this.dataset.held=Date.now()-Number(this.dataset.at)"
-          onclick="this.textContent=Number(this.dataset.held)>300?'long press':'hit '+event.clientX+','+event.clientY"></div><h1>课程样例</h1><span id="movement" style="position:fixed;right:0;top:1px;pointer-events:none"></span><p>第一节 运动与画面</p>
+          onpointerdown="this.dataset.at=Date.now();this.dataset.sequence=event.isTrusted?'down':'synthetic'"
+          onpointerup="this.dataset.held=Date.now()-Number(this.dataset.at);if(event.isTrusted)this.dataset.sequence+='-up'"
+          onclick="this.textContent=Number(this.dataset.held)>300?'long press':'hit '+event.clientX+','+event.clientY+' '+this.dataset.sequence+(event.isTrusted?'-click':'-synthetic');this.dataset.sequence=''" ></div><h1>课程样例</h1><span id="movement" style="position:fixed;right:0;top:1px;pointer-events:none"></span><p>第一节 运动与画面</p>
           <input placeholder="课程名"><button onclick="document.querySelector('p').textContent='已选择 '+document.querySelector('input').value">选择课程</button>
           <video width="560" muted preload="auto" src="${b}/media/sample.mp4"></video>
           <a href="${b}/asr/lecture-faststart.mp4">课堂录音</a>

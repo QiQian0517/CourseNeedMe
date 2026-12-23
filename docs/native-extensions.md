@@ -24,3 +24,17 @@
 ## 验证
 
 按改动范围选择测试。几何算法单独运行 `npm run test:spatial:math`。空间拓展改动在构建后运行 `npm run test:spatial`，在线 PDB 验收单独运行 `npm run test:pdb`。原生选择与测量使用 `npm run test:spatial:structure`，跨重启验证使用 `npm run test:spatial:restart`。这些命令无需视频、语音样本或模型。仅在相应功能变动或需要完整回归时运行混合测试。为新拓展补充关闭、旧工具拒绝、授权开启、重新发现和重启保存测试。
+
+## 工具栏与图标
+
+在拓展清单中使用 `icon` 注册 Font Awesome 图标类名。可选的 `logo.family` 接受 `fa-solid` 或 `fa-brands`。省略颜色时沿用工具栏主题，可通过 `color`、`activeColor`、`activeBackground` 和 `radius` 定制。工具栏入口通过 `toolbar.position` 选择 `before-history` 或 `after-history`，提供无障碍标签及普通、选中、禁用三种提示。可选的 `toolbar.icon` 覆盖拓展图标。在 `src/renderer/src/toolbarExtensions.ts` 中按拓展 ID 注册状态与点击操作。
+
+## 旧版网页兼容
+
+默认关闭。在普通网页点击浏览记录左侧的 IE 图标，即可启用拓展并保存当前网站的兼容设置。网站按协议、主机和端口区分。再次点击将移除网站并刷新相关标签页。关闭总开关会刷新已启用的页面并关闭独立播放器，保留网站列表。无痕页不使用此功能。
+
+网页使用 Ruffle 0.8.0 加载 Flash，提供基本的 attachEvent、detachEvent 兼容和播放器宽度限制。此图标仅表示兼容模式，不包含 IE 内核、ActiveX 或 Adobe Flash Player。严格的脚本策略、跨域限制、缺失的外部资源和不支持的 ActionScript 均可能影响播放。4399 游戏页对特定游戏 CDN 的公开 SWF 仅在服务器的旧版跨域策略与已核验版本一致时采用兼容处理。网站登录要求仍然生效。
+
+在「拓展 → 旧版网页兼容 → 设置」打开本地播放器，选择不超过 128 MiB 的 SWF 文件。独立窗口不访问外网。仅使用来源可信、获授权的内容。
+
+开发验证使用 `npm run build` 和 `npm run test:classic`，测试素材由脚本生成。

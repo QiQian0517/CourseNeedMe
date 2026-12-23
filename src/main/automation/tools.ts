@@ -150,7 +150,7 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
     deltaY: z.number().int().min(-10000).max(10000).default(0)
   }),
   browser_click_point: tool(
-    '以当前视口左上角为原点。默认 px 为 CSS 像素，unit=percent 时 x、y 为 0–100 的百分数，50,50 为中心。不能点击嵌入框架、文件和登录控件',
+    '原生左键单击，包含按下和松开。成功表示已发送输入，请观察页面确认效果。以当前视口左上角为原点。默认 px 为 CSS 像素，unit=percent 时 x、y 为 0–100 的百分数，50,50 为中心。不能点击嵌入框架、文件和登录控件',
     { ...tab, imageId:z.string().max(60).optional(), x: z.number().nonnegative(), y: z.number().nonnegative(), unit: z.enum(['px', 'percent']).default('px') }
   ),
   browser_type: tool('填写指定输入框。数字框支持数值校验和回读。优先使用密码箱，显式密码需设 password=true 并由用户本机确认', {

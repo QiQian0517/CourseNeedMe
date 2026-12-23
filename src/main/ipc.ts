@@ -45,7 +45,7 @@ function errorMessage(err: unknown): string {
 /** 「转写本地文件」的文件选择框里列出的扩展名。 */
 const MEDIA_EXTENSIONS = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'ts', 'm4v', 'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus']
 
-export function registerIpc(deps: IpcDeps): void {
+export function registerIpc(deps: IpcDeps): Automation {
   const { browser, registry, settings, downloads } = deps
 
   /** 对外暴露的设置：downloadDir 永远是解析后的实际目录。 */
@@ -67,6 +67,20 @@ export function registerIpc(deps: IpcDeps): void {
   app.on('before-quit', () => ai.stop())
   ipcMain.handle('course:video-active', () => settings.enabled('video'))
   const invokeHandlers: InvokeHandlers = {
+    'classic.open': () => browser.classic.open(),
+    'classic.site': (_, origin, allow) => {
+      const tab = browser.activeTab
+      const sites = new Set(settings.get().classicSites)
+      if (allow) {
+        if (!tab || tab.incognito || !/^https?:/.test(origin) || new URL(tab.wc.getURL()).origin !== origin)
+          throw Error('请先打开普通网页')
+        sites.add(origin)
+      } else sites.delete(origin)
+      settings.update({classicSites: [...sites]})
+      deps.broadcastSettings()
+      browser.updateClassic(origin, allow)
+      return publicSettings()
+    },
     'extensions.set': (_, id, enabled) => {
       ai.native.set(id, enabled)
       return publicSettings()
@@ -328,4 +342,5 @@ export function registerIpc(deps: IpcDeps): void {
       log.error('ipc', `缩略图回执处理失败：${describeError(err)}`)
     }
   })
+  return ai
 }

@@ -67,7 +67,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     }
   }
   const roots: (Document | ShadowRoot)[] = [document]
-  if (name==='spatial_surface'||['page_snapshot', 'page_tables', 'page_hit_test', 'inspect', 'stamp', 'keyboard_target', 'safe_view', 'browser_screenshot', 'browser_click', 'browser_click_point', 'browser_scroll', 'frame_rect'].includes(name)) {
+  if (name==='classic_hit'||name==='spatial_surface'||['page_snapshot', 'page_tables', 'page_hit_test', 'inspect', 'stamp', 'keyboard_target', 'safe_view', 'browser_screenshot', 'browser_click', 'browser_click_point', 'browser_scroll', 'frame_rect'].includes(name)) {
     for (const root of roots) {
       for (const host of root.querySelectorAll('*')) if (host.shadowRoot) roots.push(host.shadowRoot)
     }
@@ -155,6 +155,13 @@ export async function pageCommand(origin: string, name: string, a: Record<string
         cursor:a.point?getComputedStyle(hitTarget(a.point.x,a.point.y)??el).cursor:undefined}
     }
     return describe(el,index)
+  }
+  if (name === 'classic_hit') {
+    const host = document.elementFromPoint(a.x, a.y)
+    if (secretPage() || !host?.matches('ruffle-embed,ruffle-object,ruffle-player') ||
+        host.closest('form,a,label,[contenteditable]')) return false
+    const target = hitTarget(a.x, a.y)
+    return !!target && !target.closest('input,textarea,select,form,a,label,[contenteditable]')
   }
   if (name === 'safe_view') return !secretPage()
   if (name === 'tabs_find') {
@@ -478,7 +485,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       !(node instanceof HTMLElement || (graphic && node instanceof SVGElement)) ||
       secretPage() ||
       (a.mouse && node.shadowRoot) ||
-      (!(a.mouse && node instanceof HTMLInputElement && node.type === 'range') &&
+      (!(a.mouse && !a.coordinateClick && node instanceof HTMLInputElement && node.type === 'range') &&
         node.closest('iframe,embed,object,form,input,textarea,select,label,a[download]'))
     )
       throw Error('此处不允许坐标点击')
@@ -486,10 +493,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     if (link && !clean(link.href)) throw Error('不支持此链接')
     if (a.preview) return { x, y, width: 0, height: 0,
       drawingSurface: !!a.mouse && !node.closest('button,a,[role=button],input,select,textarea,[onclick],[contenteditable=true]') }
-    node.dispatchEvent(
-      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window })
-    )
-    return { ok: true }
+    throw Error('坐标点击须通过原生鼠标执行')
   }
   if (name === 'page_select' || name === 'browser_click' || name === 'browser_type' || name === 'browser_key') {
     const el = state.snapshot === a.snapshot ? (state.courses?.[a.element] as HTMLElement) : null

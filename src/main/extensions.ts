@@ -5,6 +5,10 @@ export class NativeExtensions {
   private readonly lifecycle: Record<ExtensionId, (active: boolean) => void>
   constructor(private deps: IpcDeps, cancelFrames: () => void, cancelSpatial: () => void, cancelLearning: () => void) {
     this.lifecycle = {
+      classic: active => {
+        if (!active) deps.browser.classic.stop()
+        else for (const origin of deps.settings.get().classicSites) deps.browser.updateClassic(origin, true)
+      },
       learning: active => { if (!active) cancelLearning() },
       spatial: active => { if (!active) cancelSpatial() },
       video: active => {
@@ -34,7 +38,7 @@ export class NativeExtensions {
   }
 
   check(method: string, patch?: unknown): void {
-    if (method === 'settings.update' && patch && typeof patch === 'object' && 'disabledExtensions' in patch)
+    if (method === 'settings.update' && patch && typeof patch === 'object' && ('disabledExtensions' in patch || 'classicSites' in patch))
       throw Error('请在拓展页面管理开关')
     for (const ext of extensions) {
       if (this.deps.settings.enabled(ext.id)) continue

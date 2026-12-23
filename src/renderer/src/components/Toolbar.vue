@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import type { HistoryEntry } from '@shared/types'
+import ExtensionButtons from './ExtensionButtons.vue'
 import { activeTab, store, toast, updateSettings } from '../store'
 
 const api = window.api
@@ -247,11 +248,13 @@ const site = computed((): { icon: string; title: string; insecure: boolean } => 
       />
       <span v-if="typingUrl" class="ai-address" dir="ltr">{{ typingUrl }}</span>
     </form>
+    <ExtensionButtons position="before-history" />
     <button type="button" class="icon-btn open-history" title="浏览记录 (Ctrl+H)" aria-label="浏览记录"
       :aria-pressed="!!tab?.historyPage" @click="api.send('history.toggle')">
       <i class="fa-solid fa-clock-rotate-left"></i>
     </button>
 
+    <ExtensionButtons position="after-history" />
     <button type="button" class="icon-btn viewport-menu" :disabled="!!tab?.historyPage" aria-label="页面显示设置" title="页面缩放、比例与分辨率"
       aria-haspopup="menu" @click="api.send('view.menu')">
       <i class="fa-solid fa-ellipsis-vertical"></i>

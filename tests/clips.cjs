@@ -48,7 +48,8 @@ async function main() {
     return value
   }
   await raw('browser_tabs')
-  assert(ai.prompt.includes('优先语音识别') && ai.prompt.includes('video_clip'))
+  const { instructions } = await (await fetch(ai.url + '/')).json()
+  assert(instructions.includes('优先语音识别') && instructions.includes('video_clip'))
   const bin = require('ffmpeg-static')
   const ff = (...args) =>
     require('node:child_process').execFileSync(bin, ['-hide_banner', '-loglevel', 'error', '-y', ...args], {

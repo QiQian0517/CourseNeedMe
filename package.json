@@ -42,7 +42,8 @@
     "test": "npm run typecheck && npm run test:update && npm run test:search && npm run test:segmenter && npm run setup:fixtures && npm run test:server && npm run build && npm run test:smoke",
     "build:native": "node scripts/build-native.mjs",
     "dist": "npm run build && npm run build:native && electron-builder --publish never",
-    "pack": "npm run build && npm run build:native && electron-builder --dir --publish never"
+    "pack": "npm run build && npm run build:native && electron-builder --dir --publish never",
+    "test:classic": "electron tests/classic.cjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "1.2.7",
@@ -55,6 +56,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@ruffle-rs/ruffle": "0.8.0",
     "@types/node": "^26.6.6",
     "@vitejs/plugin-vue": "^6.0.11",
     "babylonjs": "^9.40.0",

@@ -506,9 +506,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
         assert(!ai.fullVault&&ai.oneTimeTab===null,'默认不授权密码箱')
         const file=(await fs.readdir(app.getPath('userData'))).find(n=>/^ai-[a-f0-9]+\.token$/.test(n))!
         const secret=await fs.readFile(join(app.getPath('userData'),file),'utf8')
-        assert(ai.prompt.includes(file)&&!ai.prompt.includes(secret),'提示词不得含令牌')
-        assert(!ai.url.endsWith(':17890')&&ai.prompt.includes(ai.url+'/api/v1/tools'),'冲突时端口与提示词同步')
-        assert((await text('.ai-view .prompt'))===ai.prompt && (await text('.ai-view code'))===ai.url+'/mcp','界面与 MCP 地址一致')
+        assert(!ai.prompt.includes(file)&&!ai.prompt.includes(secret),'提示词不得含令牌')
+        assert(!ai.url.endsWith(':17890')&&ai.prompt.includes(ai.url+'，支持 MCP 和 HTTP API。'),'冲突时端口与提示词同步')
+        assert((await text('.ai-view .prompt'))===ai.prompt && (await text('.ai-view details .line code'))===ai.url+'/mcp','界面与 MCP 地址一致')
         await ui("Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async value=>{window.testCopy=value}})")
         await click('.copy-prompt')
         assert(await ui('window.testCopy')===ai.prompt,'复制使用最新提示词')

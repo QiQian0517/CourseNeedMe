@@ -54,6 +54,18 @@ try {
   const { url, file, tab } = JSON.parse(await readFile(ready, 'utf8'))
   const token = await readFile(join(user, file), 'utf8')
   const headers = { Authorization: 'Bearer ' + token }
+  const discovery = await fetch(url + '/')
+  assert.equal(discovery.status, 200)
+  assert.equal(discovery.headers.get('cache-control'), 'no-store')
+  const guide = await discovery.json()
+  assert(!JSON.stringify(guide).includes(token))
+  assert.equal(guide.authentication.tokenFile, join(user, file))
+  assert.equal(guide.mcp.url, url + '/mcp')
+  assert.equal(guide.http.catalog, 'GET ' + url + '/api/v1/tools?compact=1')
+  assert(guide.instructions.includes('memory_find') && guide.instructions.includes('browser_tabs'))
+  assert.equal((await fetch(url + '/', { headers: { Origin: 'https://example.org' } })).status, 403)
+  assert.equal((await fetch(url + '/', { method: 'POST' })).status, 401)
+  assert.equal((await fetch(url + '/mcp', { method: 'POST' })).status, 401)
   const tools = await (await fetch(url + '/api/v1/tools', { headers })).json()
   console.log('REST:', tools.length)
   const compactCatalog = await (await fetch(url + '/api/v1/tools?compact=1', {headers})).json()
@@ -64,6 +76,7 @@ try {
   console.log('catalog bytes full/compact:',bytes(tools),bytes(compactCatalog))
   const client = new Client({ name: 'fixture', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(url + '/mcp'), { requestInit: { headers } }))
+  assert.equal(client.getInstructions(), guide.instructions)
   const advertised = (await client.listTools()).tools
   assert.equal(advertised.length, tools.length)
   assert([tools, advertised].every(list => list.some(t => t.name === 'history_list')))
@@ -106,7 +119,8 @@ try {
   assert(Math.abs(portrait.bounds.width - portrait.bounds.height * 9 / 16) <= 1)
   const point = async (opts, expected) => {
     await invoke('browser_click_point', { tab, ...opts })
-    assert((await invoke('page_text', { tab })).text.includes('hit ' + expected))
+    const text = (await invoke('page_text', { tab })).text
+    assert(text.includes('hit ' + expected + ' down-up-click'), text.slice(0, 120))
   }
   await wait(300)
   const size = (await invoke('browser_screenshot', { tab })).viewport

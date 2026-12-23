@@ -236,6 +236,7 @@ export type SearchEngine = 'bing' | 'baidu' | 'google' | 'duckduckgo'
 
 export interface Settings {
   disabledExtensions: string[]
+  classicSites: string[]
   downloadDir: string
   /** 同时进行的下载任务数 */
   maxConcurrent: number
@@ -335,6 +336,8 @@ export interface InvokeApi {
   'downloads.clearFinished': { args: []; result: void }
   'downloads.openFile': { args: [id: number]; result: void }
   'downloads.showInFolder': { args: [id: number]; result: void }
+  'classic.open': { args: []; result: void }
+  'classic.site': { args: [origin: string, allow: boolean]; result: Settings }
   'extensions.set': { args: [id: import('./extensions').ExtensionId, enabled: boolean]; result: Settings }
   'settings.update': { args: [patch: Partial<Settings>]; result: Settings }
   'settings.chooseDir': { args: []; result: string | null }

@@ -1,3 +1,4 @@
+import { classicHeaders } from './classicPolicy'
 import { mkdirSync } from 'node:fs'
 import { trackNetwork } from './automation/network'
 import { randomUUID } from 'node:crypto'
@@ -112,7 +113,8 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     function wireSession(ses: Session): void {
-      installNetworkSniffer(ses, registry, () => settings.enabled('video'))
+      installNetworkSniffer(ses, registry, () => settings.enabled('video'), () =>
+        ses === browserSession && settings.enabled('classic') && settings.get().classicSites.includes('https://www.4399.com'))
       installPermissionHandler(ses)
       ses.on('will-download', (_event, item, wc) => {
         if (!settings.enabled('video')) return
@@ -145,7 +147,7 @@ if (!app.requestSingleInstanceLock()) {
     transcribe = transcribeManager
     const publicSettings = () => ({ ...settings.get(), downloadDir: settings.downloadDir })
 
-    registerIpc({
+    const ai = registerIpc({
       http,
       browser,
       registry,
@@ -158,8 +160,16 @@ if (!app.requestSingleInstanceLock()) {
     })
     wireSession(browserSession)
 
-    browser.createWindow()
-    browser.newTab()
+    const openWindow = () => {
+      if (!browser) return
+      browser.createWindow()
+      browser.newTab()
+      if (!app.isPackaged && !process.argv.includes('--smoke') && (!process.env.VD_SMOKE_USERDATA || process.env.CNM_DEV_AI === '1') &&
+          process.env.CNM_DEV_AI !== '0') {
+        void ai.change('start').catch(error => console.warn('[CourseNeedMe Dev] AI 启动失败', error))
+      }
+    }
+    openWindow()
     if (directHosts.length) {
       void Promise.all(directHosts.map(host => browserSession.resolveProxy('https://' + host + '/')))
         .then(routes => log.info('network', `直连规则生效 ${routes.filter(r => r === 'DIRECT').length}/${routes.length}`))
@@ -167,8 +177,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        browser?.createWindow()
-        browser?.newTab()
+        openWindow()
       }
     })
 
@@ -184,7 +193,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 /** 监听所有响应头，把视频、播放列表识别出来交给登记表。 */
-function installNetworkSniffer(ses: Session, registry: VideoRegistry, active: () => boolean): void {
+function installNetworkSniffer(ses: Session, registry: VideoRegistry, active: () => boolean, classic: () => boolean): void {
   trackNetwork(ses)
   ses.webRequest.onHeadersReceived((details, callback) => {
     try {
@@ -202,7 +211,9 @@ function installNetworkSniffer(ses: Session, registry: VideoRegistry, active: ()
     } catch {
       // 嗅探只是辅助功能，任何异常都不能影响请求本身。
     }
-    callback({})
+    if (details.url.startsWith('https://sxiao.4399.com/4399swf/') && classic()) {
+      void classicHeaders(details, classic).then(headers => callback(headers ? {responseHeaders: headers} : {}), () => callback({}))
+    } else callback({})
   })
 }
 

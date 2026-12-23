@@ -1,3 +1,4 @@
+import { isGameFrame } from '../classic'
 import { Runtime } from './workflows/runner'
 import { domWatch } from './workflows/dom'
 import { templates } from './workflows/templates'
@@ -318,6 +319,7 @@ export class Automation {
     this.deps.transcribe.pauseAiDownloads()
     this.api?.close()
     this.api = undefined
+    this.browser.setDevAiAddress('')
     this.resetHistorySession()
     this.vaultRevision++
     this.tokens = undefined
@@ -433,6 +435,7 @@ export class Automation {
         await api.start()
         if (this.api !== api || win.isDestroyed()) throw Error('已停止')
         this.browser.startPointer()
+        this.browser.setDevAiAddress(api.url)
       } catch {
         api.close()
         if (this.api === api) this.stop()
@@ -1633,7 +1636,29 @@ export class Automation {
         area=region
         before=await observer.pixels(region)
       }
-      const {path,...result}=await this.mouse.run(g.wc,name,a.verify?{...a,beforeStroke}:a,check,execute)
+      const input: Record<string, any> = { ...a, ...(a.verify ? { beforeStroke } : {}) }
+      const checkedMouse = async (op: string, point: Record<string, any>) => {
+        if (op !== 'browser_click_point' || !point.preview || !point.mouse ||
+            !url.startsWith('https://www.4399.com/flash/') || !this.deps.settings.enabled('classic') ||
+            !this.deps.settings.get().classicSites.includes(g.origin)) return execute(op, point)
+        delete input.spatialFrame
+        const main = g.wc.mainFrame
+        for (const [child, frame] of main.frames.entries()) {
+          if (!isGameFrame(frame.url)) continue
+          const request = { child, spatial: true, point }
+          const box = await execute('frame_rect', request).catch(() => null)
+          if (!box) continue
+          const local = { x: point.x - box.x, y: point.y - box.y }
+          if (!await this.childCommand(g, frame, 'classic_hit', local)) throw Error('此处不允许坐标点击')
+          const current = await execute('frame_rect', request)
+          if (main.frames[child] !== frame || !isGameFrame(frame.url) ||
+              current.x !== box.x || current.y !== box.y) throw Error('内嵌页面已变化')
+          input.spatialFrame = { x: box.x, y: box.y, id: frame.frameTreeNodeId }
+          return { ...point, width: 0, height: 0, drawingSurface: true }
+        }
+        return execute(op, point)
+      }
+      const {path,...result}=await this.mouse.run(g.wc,name,input,check,checkedMouse)
       if(before && area){
         await delay(140)
         check()
@@ -1746,7 +1771,7 @@ export class Automation {
         })
       return job.info()
     }
-    if (['browser_click', 'browser_click_point', 'browser_type', 'browser_key'].includes(name)) {
+    if (['browser_click', 'browser_type', 'browser_key'].includes(name)) {
       const rect = await execute(name, { ...a, preview: true, text: '' })
       const tab = this.browser.activeTab
       const win = this.browser.window
@@ -1788,7 +1813,19 @@ export class Automation {
       const ids = new Set(tabs.map((t) => t.id))
       let failed: unknown
       try {
-        await execute(name)
+        if (name === 'browser_click_point') {
+          // Use Chromium input so pointerdown-only controls and canvas games receive a real press.
+          const verify = () => {
+            check()
+            if (this.browser.activeTab?.id !== g.id || !this.browser.window) throw Error('请先激活目标标签页')
+          }
+          verify()
+          await this.mouse.run(g.wc, 'mouse_click',
+            { ...a, button: 'left', count: 1, holdMs: 25, coordinateClick: true }, verify,
+            (op, args) => execute(op, op === 'browser_click_point' ? { ...args, coordinateClick: true } : args))
+        } else {
+          await execute(name)
+        }
       } catch (err) {
         failed = err
       }

@@ -138,7 +138,7 @@ async function copy(value: string, label: string) {
         </button>
         <details v-if="ai.url">
           <summary>手动配置 MCP / HTTP</summary>
-          <p>选择 Streamable HTTP。使用提示词所列本机文件中的令牌进行 Bearer 认证，关闭后令牌失效。</p>
+          <p>用本机命令行执行 <code>curl {{ ai.url }}/</code> 获取接入说明。读取 authentication.tokenFile 指向的文件进行 Bearer 认证。MCP 选择 Streamable HTTP。服务关闭后令牌失效。</p>
           <div class="line">
             <code>{{ ai.url }}/mcp</code
             ><button class="btn" @click="copy(ai.url + '/mcp', 'mcp')">
@@ -397,6 +397,7 @@ input {
   padding-top: 9px;
 }
 .prompt {
+  white-space: pre-wrap;
   padding: 10px;
   background: var(--panel-bg);
   border-radius: 6px;

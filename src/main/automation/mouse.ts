@@ -74,9 +74,12 @@ export class AiMouse {
       }
       return { x: axis(x, size.width), y: axis(y, size.height) }
     }
+    // Chromium floors click.clientX/Y after conversion back to CSS pixels.
+    // When zoomed in, choose the first device coordinate inside the requested CSS pixel.
+    const deviceAxis = (v: number) => a.coordinateClick && scale > 1 ? Math.ceil(v * scale) : Math.round(v * scale)
     const device = (p: Point) => ({
-      x: Math.min(bounds.width - 1, Math.round(p.x * scale)),
-      y: Math.min(bounds.height - 1, Math.round(p.y * scale))
+      x: Math.min(bounds.width - 1, deviceAxis(p.x)),
+      y: Math.min(bounds.height - 1, deviceAxis(p.y))
     })
     const safe = async (p: Point) => {
       validate()

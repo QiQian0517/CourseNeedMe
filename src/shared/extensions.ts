@@ -3,6 +3,15 @@ export interface NativeExtension {
   id: string
   name: string
   icon: string
+  logo?: { family?: 'fa-solid' | 'fa-brands'; color?: string; activeBackground?: string; activeColor?: string; radius?: number }
+  toolbar?: {
+    position: 'before-history' | 'after-history'
+    label: string
+    title: string
+    activeTitle: string
+    disabledTitle: string
+    icon?: string
+  }
   description: string
   apiVersion: 1
   panels: readonly { id: string; icon: string; label: string }[]
@@ -32,6 +41,15 @@ export const extensions = [{
   description:'独立保存技巧、偏好和踩坑记录，管理可复用的工作流。记忆与版本保存在本机，关闭后保留。',
   panels:[{id:'learning',icon:'fa-book-open',label:'学习与记忆'}],
   toolPrefixes:['memory_','workflow_'],ipcPrefixes:['learning.'],settings:[]
+}, {
+  id: 'classic', name: '旧版网页兼容', apiVersion: 1, icon: 'fa-internet-explorer',
+  logo: { family: 'fa-brands', activeColor: 'var(--text-2)', activeBackground: 'color-mix(in srgb, var(--text-2) 16%, transparent)' },
+  toolbar: {
+    position: 'before-history', label: '兼容模式', title: '为当前网站开启兼容模式（Ruffle · Flash）',
+    activeTitle: '关闭兼容模式并刷新此网站的标签页', disabledTitle: '兼容模式仅适用于普通网页'
+  },
+  description: '使用 Ruffle 播放本地 SWF 或指定网站的 Flash 课件，并提供旧式事件接口。',
+  panels: [], toolPrefixes: [], ipcPrefixes: ['classic.'], settings: ['classicSites']
 }] as const satisfies readonly NativeExtension[]
 
 export type ExtensionId = typeof extensions[number]['id']
@@ -52,3 +70,5 @@ export const entryName = (id: ExtensionId) => 'extension_' + id
 export function enabled(settings: {disabledExtensions: string[]} | null, id: ExtensionId) {
   return !!settings && !settings.disabledExtensions.includes(id)
 }
+
+export function extensionLogo(ext: NativeExtension) { return ext.logo }

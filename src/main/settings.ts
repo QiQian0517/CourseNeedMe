@@ -15,7 +15,8 @@ export const DEFAULT_SETTINGS: Settings = {
   passwordManagerEnabled: false,
   sidebarOpen: true,
   sidebarWidth: 400,
-  disabledExtensions: [],
+  disabledExtensions: ['classic'],
+  classicSites: [],
   activeView: 'videos'
 }
 
@@ -34,7 +35,10 @@ export class SettingsStore {
   private data: Settings
 
   constructor(private readonly file: string) {
-    this.data = { ...DEFAULT_SETTINGS, ...this.read() }
+    const saved = this.read()
+    this.data = { ...DEFAULT_SETTINGS, ...saved }
+    if (!Array.isArray(saved.classicSites) && Array.isArray(saved.disabledExtensions))
+      this.data.disabledExtensions = [...saved.disabledExtensions, 'classic']
     this.data = this.sanitize(this.data)
   }
 
@@ -55,6 +59,10 @@ export class SettingsStore {
     for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
       const fallback = DEFAULT_SETTINGS[key]
       const value = values[key]
+      if (key === 'classicSites') {
+        result.classicSites = Array.isArray(value) ? value.filter(v => typeof v === 'string' && /^https?:\/\//.test(v)) : []
+        continue
+      }
       if (key === 'disabledExtensions') {
         result.disabledExtensions = extensions.filter(e => Array.isArray(value) && value.includes(e.id)).map(e => e.id)
         continue

@@ -22,6 +22,7 @@ import { HistoryStore } from './history'
 import { describeError, type HttpService } from './http'
 import { isBlankImage } from './image'
 import { showContextMenu } from './menu'
+import { Classic } from './classic'
 import type { SettingsStore } from './settings'
 import type { VideoEntry, VideoRegistry } from './videoRegistry'
 import type { DownloadManager } from './downloads/manager'
@@ -187,10 +188,11 @@ export class Browser {
     }
   }
   private readonly pendingCaptures = new Map<string, (reply: PageCaptureReply | null) => void>()
+  readonly classic: Classic
   constructor(
     readonly session: Session,
     private readonly deps: BrowserDeps
-  ) {}
+  ) { this.classic = new Classic(session) }
 
   get window(): BrowserWindow | null {
     return this.win
@@ -206,6 +208,12 @@ export class Browser {
   }
 
   /* --------------------------------- 窗口与 UI -------------------------------- */
+
+  setDevAiAddress(address: string) {
+    if (app.isPackaged || !this.win || this.win.isDestroyed()) return
+    this.win.setTitle(APP_NAME + ' · Dev' + (address ? ' · AI ' + address : ''))
+    if (address) console.info('[CourseNeedMe Dev] AI ' + address)
+  }
 
   createWindow(): BrowserWindow {
     const icon = app.isPackaged
@@ -586,8 +594,24 @@ export class Browser {
   private attach(tab: Tab): void {
     const { wc } = tab
 
+    wc.ipc.on('course:classic-active', (event, origin) => {
+      const active = !tab.incognito && event.senderFrame === wc.mainFrame &&
+        this.deps.settings.enabled('classic') && this.deps.settings.get().classicSites.includes(origin)
+      if (active) this.classic.prepare(wc)
+      event.returnValue = active
+    })
+    wc.on('did-frame-finish-load', (_, main, pid, rid) => {
+      if (!main && !tab.incognito && this.deps.settings.enabled('classic'))
+        this.classic.attachGameFrame(wc, pid, rid, this.deps.settings.get().classicSites)
+    })
+    wc.once('destroyed', () => this.classic.forget(wc))
+    wc.on('dom-ready', () => {
+      if (!tab.incognito && this.deps.settings.enabled('classic'))
+        this.classic.attach(wc, this.deps.settings.get().classicSites)
+    })
     wc.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument) return
+      this.classic.forget(wc)
       if (this.activeTab === tab) this.onPickerNavigation?.()
       // 内置错误页不是用户访问的页面，保留失败前的状态。
       if (tab.failedUrl && details.url.startsWith('data:text/html')) return
@@ -1189,6 +1213,16 @@ export class Browser {
   }
 
   /* ------------------------------ 页面脚本的 IPC ------------------------------ */
+
+  updateClassic(origin: string, allow: boolean) {
+    for (const tab of this.tabs.values()) {
+      if (tab.incognito || tab.wc.isDestroyed()) continue
+      const url = tab.wc.getURL()
+      if (!/^https?:/.test(url) || new URL(url).origin !== origin) continue
+      if (allow) this.classic.attach(tab.wc, [origin])
+      else this.classic.detach(tab.wc)
+    }
+  }
 
   setVideoEnabled(active: boolean): void {
     if (!active) this.aiPointer.finishVideo(true)

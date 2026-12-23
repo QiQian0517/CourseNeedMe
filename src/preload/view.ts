@@ -3,7 +3,8 @@
 import { domWatch } from '../main/automation/workflows/dom'
 import { pageCommand } from '../main/automation/page'
 import { installLoginFill } from './login'
-import { ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
+import { installClassic } from '../shared/classic'
 import { observeUserInput } from './userInput'
 observeUserInput(false)
 import { PAGE_CHANNEL, type PageCaptureReply, type PageFoundItem, type PageReport } from '../shared/page'
@@ -17,11 +18,15 @@ type ThumbState = { url: string; data: string | null; settled: boolean }
 
 ipcRenderer.on('course:learning-dispose',(_,key)=>domWatch(key,'dispose',{}))
 const isTopFrame = window.self === window.top
+// Legacy scripts may call attachEvent before DOMContentLoaded. Only ask for a boolean.
+if (isTopFrame && /^https?:$/.test(location.protocol) && ipcRenderer.sendSync('course:classic-active', location.origin)) {
+  contextBridge.executeInMainWorld({ func: installClassic })
+}
 if (isTopFrame) installLoginFill()
 // 子页面只接受主进程的固定的页面和视频指令，不向网站暴露 IPC。
 else ipcRenderer.on('course:player', async (_, request) => {
   const { id, origin, op, args } = request
-  if (!['page_snapshot','browser_click','video_list','video_rect','video_frame','video_seek','video_play','video_pause','video_speed','video_subtitles','frame_rect','safe_view','spatial_surface','workflow_dom'].includes(op)) return
+  if (!['page_snapshot','browser_click','video_list','video_rect','video_frame','video_seek','video_play','video_pause','video_speed','video_subtitles','frame_rect','safe_view','classic_hit','spatial_surface','workflow_dom'].includes(op)) return
   try {
     if(op==='workflow_dom'&&!(await pageCommand(origin,'safe_view',{})))throw Error('受保护页面')
     const value = op==='workflow_dom'?domWatch(args.key,args.op,args.args):await pageCommand(origin,op,args)
