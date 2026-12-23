@@ -7,11 +7,11 @@ permissions:
   actions: read
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: macos-26
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x64]
+        arch: [arm64]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
