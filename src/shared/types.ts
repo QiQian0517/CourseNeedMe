@@ -298,21 +298,23 @@ export interface AiState {
   tokens?:{encoding:string;source:number;returned:number}
   url: string
   prompt: string
+  allAllowed: boolean
+  bulkMode: import('./permissions').Mode
+  permissions: import('./permissions').Modes
   historyAllowed: boolean
+  uploadsAllowed: boolean
   extensionsAllowed: boolean
-  vaultOrigin: string | null
   fullVault: boolean
-  oneTimeTab: number | null
   last: string
   recent: string[]
   stats?: { calls:number; failed:number; ms:number; chars:number; images:number; imageBytes:number; pixels:number; tokens:number; started:number; manual:number; interrupted:number }
 }
-export type AiAction = 'pause' | 'resume' | 'allowHistory' | 'denyHistory' | 'allowExtensions' | 'denyExtensions' | 'start' | 'stop' | 'vault' | 'siteVault' | 'fullVault' | 'resetVault'
+export type AiAction = 'pause' | 'resume' | 'allowHistory' | 'denyHistory' | 'allowUploads' | 'denyUploads' | 'allowExtensions' | 'denyExtensions' | 'start' | 'stop' | 'fullVault' | 'resetVault'
 export interface InvokeApi {
   'learning.request': {args:[name:string,args:Record<string,unknown>];result:any}
   'ai.state': { args: []; result: AiState }
+  'ai.permission': { args: [key: import('./permissions').Permission|'all', mode: import('./permissions').Mode]; result: AiState }
   'ai.change': { args: [action: AiAction, id?: number, value?: number]; result: AiState }
-  'ai.accounts': { args: []; result: { id: number; username: string; description: string; wildcard: boolean }[] }
   'app.checkUpdate': { args: []; result: string | null }
   'history.suggest': { args: [query: string]; result: HistoryEntry[] }
   'browser.nativeMode': { args: []; result: 'webview2' | 'system' }

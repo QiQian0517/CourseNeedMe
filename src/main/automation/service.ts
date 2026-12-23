@@ -1,3 +1,5 @@
+import { Approvals } from './approval'
+import { bulkKeys, permissionKeys, permissions, type Mode, type Modes, type Permission } from '../../shared/permissions'
 import { isGameFrame } from '../classic'
 import { Runtime } from './workflows/runner'
 import { domWatch } from './workflows/dom'
@@ -10,7 +12,7 @@ import { LearningLibrary } from './workflows/library'
 import { join } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { app, dialog, nativeImage, type WebFrameMain, type WebContents } from 'electron'
+import { app, nativeImage, type WebFrameMain, type WebContents } from 'electron'
 import { searchTranscript } from '../../shared/transcriptSearch'
 import type { AiAction, AiState, TranscribeJobInfo } from '../../shared/types'
 import { delta as pixelDelta } from './screen'
@@ -46,7 +48,6 @@ type PageContext = {
   id: number
   origin: string
   wc: WebContents
-  account?: number
   frameSnapshot?: { token: string; frame: WebFrameMain; origin: string }
   frameList?: WebFrameMain[]
   spatialFrames?: Map<string,WebFrameMain>
@@ -123,6 +124,123 @@ export class Automation {
   private contexts = new Map<number, PageContext>()
   private downloads = new Map<number, PageContext>()
   private historyAllowed = false
+  private approvals = new Approvals()
+  private ask = new Set<string>()
+  private extra=new Set<string>()
+  private modes():Modes {
+    const allowed:Partial<Record<Permission,boolean>>={vault:this.fullVault,uploads:this.browser.uploadsAllowed,history:this.historyAllowed,extensions:this.extensionsAllowed}
+    return Object.fromEntries(permissionKeys.map(k=>[k,this.ask.has(k)?'ask':k==='verification'?'off':(allowed[k]??this.extra.has(k))?'allow':'off'])) as Modes
+  }
+  private setAsk(key:Permission,value:boolean) {
+    const next=new Set(this.ask)
+    if(value)next.add(key)
+    else if(!next.delete(key))return
+    this.deps.settings.writeAsk([...next])
+    this.ask=next
+  }
+  private backup?:Modes
+  private previousManager=true
+  private bulkMode:Mode='off'
+  private clearBackup(){
+    if(this.backup)this.deps.settings.writePermissionBackup(null)
+    this.backup=undefined
+    this.bulkMode='off'
+  }
+  private changing=false
+  async permission(key:Permission|'all',mode:Mode) {
+    if(this.changing)throw Error('请等待上次授权完成')
+    this.changing=true
+    try{return await this.updatePermission(key,mode)}finally{this.changing=false}
+  }
+  private async updatePermission(key:Permission|'all',mode:Mode) {
+    if(key==='all'){
+      if(!['allow','ask','off'].includes(mode))throw Error('无效权限')
+      if(mode===this.bulkMode)return this.state()
+      if(mode==='allow' && !await this.approvals.show(this.browser.window!,'all',
+          '同时开启密码管理。点击叉恢复批量设置前的权限。单独修改一项将退出批量模式，其余权限保持不变。',false))return this.state()
+      this.approvals.clear()
+      if(mode!=='off'){
+        const before=this.backup??this.modes()
+        if(!this.backup)this.previousManager=this.deps.settings.get().passwordManagerEnabled
+        this.deps.settings.writePermissionBackup({...before,previousManager:this.previousManager,bulkMode:mode})
+        this.backup=before
+        try {
+          for(const k of bulkKeys)this.applyMode(k,mode)
+          this.bulkMode=mode
+        } catch(error) {
+          this.restoreModes(before)
+          this.clearBackup()
+          throw error
+        }
+      }else if(this.backup){
+        this.restoreModes(this.backup)
+        this.clearBackup()
+      }
+      this.publish()
+      return this.state()
+    }
+    if(!permissionKeys.includes(key)||!['allow','off','ask'].includes(mode))throw Error('无效权限')
+    if(key==='verification'&&mode==='allow')throw Error('人机验证不能永久授权')
+    if(this.modes()[key]===mode)return this.state()
+    if(mode==='allow' && permissions[key].risk!=='safe') {
+      const detail='开启后所有已连接的 AI 均可使用这项权限，重启后仍有效。'+
+        (key==='vault'&&!this.deps.settings.get().passwordManagerEnabled?'将同时开启密码管理。':'')
+      if(!await this.approvals.show(this.browser.window!,key,detail,false))return this.state()
+    }
+    this.approvals.clear()
+    if(key!=='verification')this.clearBackup()
+    this.applyMode(key,mode)
+    this.publish()
+    return this.state()
+  }
+  private restoreModes(before:Modes){
+    for(const k of bulkKeys)this.applyMode(k,before[k])
+    if(!this.previousManager && before.vault==='off'){
+      this.deps.settings.update({passwordManagerEnabled:false})
+      this.passwords.reset()
+      this.deps.broadcastSettings()
+    }
+  }
+  private applyMode(key:Permission,mode:Mode){
+    if(key==='verification'&&mode==='allow')throw Error('人机验证不能永久授权')
+    const enabled=mode==='allow'
+    if(key==='vault'){
+      if(mode!=='off'&&!this.deps.settings.get().passwordManagerEnabled){
+        this.deps.settings.update({passwordManagerEnabled:true})
+        this.deps.broadcastSettings()
+      }
+      this.saveVault(enabled?'full':null)
+    } else if(key==='history'){
+      this.browser.history.setAiAccess(enabled)
+      this.historyAllowed=enabled
+      if(!enabled)this.resetHistorySession()
+    } else if(key==='extensions'){
+      this.deps.settings.setAiExtensionsAllowed(enabled)
+      this.extensionsAllowed=enabled
+      if(!enabled)this.deps.transcribe.pauseAiDownloads()
+    } else if(key==='uploads')this.browser.setUploadsAllowed(enabled)
+    else {
+      const next=new Set(this.extra)
+      if(enabled)next.add(key)
+      else next.delete(key)
+      this.deps.settings.writeExtraPermissions([...next])
+      this.extra=next
+    }
+    this.setAsk(key,mode==='ask')
+    this.browser.permissionRevision++
+  }
+  private requestOnce(key:Permission,action:string,detail:string,run:()=>Promise<unknown>,decline?:()=>void) {
+    const tab=this.browser.activeTab, api=this.api, revision=this.revision
+    const wc=tab?.wc, url=wc?.getURL(), frame=wc?.mainFrame
+    return this.approvals.start(this.browser.window!,key,action,detail,
+      ()=>!!api?.url&&api===this.api&&!this.pauseReason&&revision===this.revision&&this.ask.has(key)&&
+        tab===this.browser.activeTab&&!!wc&&!wc.isDestroyed()&&wc.mainFrame===frame&&wc.getURL()===url,
+      ()=>this.execution.run(revision,run),mode=>{
+        if(key!=='verification')this.clearBackup()
+        this.applyMode(key,mode)
+        this.publish()
+      },decline)
+  }
   readonly native: NativeExtensions
   private workflows=new Runtime()
   private workflowGuard=new AsyncLocalStorage<()=>void>()
@@ -183,10 +301,6 @@ export class Automation {
   private historyIds = new Set<number>()
   private grant: ReturnType<Passwords['readGrant']> = null
   private get fullVault() { return this.grant === 'full' }
-  private get siteGrant() { return this.grant === 'full' ? null : this.grant }
-  private authorizedAccount(g: PageContext) {
-    return this.siteGrant?.origin === g.origin ? this.siteGrant.account : g.account
-  }
   private vaultRevision = 0
   private tokens?: AiState['tokens']
   private last = ''
@@ -228,9 +342,66 @@ export class Automation {
       this.library?.close()
       this.library=undefined
     })
+    this.extra=new Set(deps.settings.readExtraPermissions())
+    this.ask=new Set(deps.settings.readAsk())
+    for(const keys of [this.extra,this.ask]){
+      if(keys.delete('media')){
+        keys.add('camera')
+        keys.add('microphone')
+        if(keys===this.extra)deps.settings.writeExtraPermissions([...keys])
+        else deps.settings.writeAsk([...keys])
+      }
+    }
+    this.browser.approveAction=async(wc,key,detail)=>{
+      if(!this.api?.url||this.pauseReason||wc!==this.browser.activeTab?.wc||this.browser.activeTab.incognito)return false
+      const mode=this.modes()[key]
+      if(mode!=='ask')return mode==='allow'
+      return new Promise<boolean>(resolve=>{
+        this.requestOnce(key,'browser_permission',detail,async()=>{
+          resolve(true)
+          return {ok:true,authorized:true}
+        },()=>resolve(false))
+      })
+    }
+    this.browser.askUpload=(origin,valid)=>{
+      if(!this.ask.has('uploads')||!this.api?.url||this.pauseReason)return undefined
+      return new Promise<boolean>(resolve=>{
+        this.requestOnce('uploads','file_upload','接收网站：'+origin+'。本次允许浏览目录并提交一次选中的文件。',async()=>{
+          if(!valid())throw Error('页面已变化')
+          resolve(true)
+          return {ok:true, message:'请读取文件选择器快照'}
+        },()=>resolve(false))
+      })
+    }
     this.extensionsAllowed = deps.settings.aiExtensionsAllowed
     try { this.historyAllowed = this.browser.history.hasAiAccess() } catch { this.historyAllowed = false }
     try { this.grant = passwords.readGrant() } catch { this.grant = null }
+    if(deps.settings.freshProfile && Object.values(this.modes()).every(m=>m==='off')){
+      deps.settings.writePermissionBackup({...this.modes(),previousManager:deps.settings.get().passwordManagerEnabled,bulkMode:'ask'})
+      deps.settings.writeAsk(bulkKeys.slice())
+      this.ask=new Set(bulkKeys)
+      deps.settings.update({passwordManagerEnabled:true})
+    }
+    const saved=deps.settings.readPermissionBackup()
+    if(saved?.media && !saved.camera && !saved.microphone){
+      saved.camera=saved.microphone=saved.media
+      delete saved.media
+      deps.settings.writePermissionBackup(saved)
+    }
+    if(saved && typeof saved==='object' && !saved.login){
+      saved.login='off'
+      if(saved.bulkMode==='ask'){
+        this.setAsk('login',true)
+        deps.settings.writePermissionBackup(saved)
+      }else deps.settings.writePermissionBackup(null)
+    }
+    if(saved && bulkKeys.every(k=>['off','ask','allow'].includes(saved[k]))){
+      this.previousManager=saved.previousManager!==false
+      this.backup=saved
+      const modes=this.modes()
+      this.bulkMode=saved.bulkMode==='ask'?'ask':'allow'
+      if(!bulkKeys.every(k=>modes[k]===this.bulkMode))this.clearBackup()
+    }
     this.keyboard = new AiKeyboard(this.browser)
     this.mouse = new AiMouse(this.browser)
     this.browser.aiControlsPage = () => !!this.api?.url && !this.pauseReason &&
@@ -252,6 +423,7 @@ export class Automation {
     clearTimeout(this.pauseTimer)
     this.pauseTimer = setTimeout(() => reason === 'manual' ? this.stop() : this.resume(), ms)
     if (first) {
+      this.approvals.interrupt()
       this.workflows.stop()
       this.recordings.interrupt()
       this.clips.pause()
@@ -289,15 +461,16 @@ export class Automation {
       prompt: this.api?.url ? this.api.prompt : '',
       pauseReason: this.pauseReason,
       pauseUntil: this.pauseUntil,
+      allAllowed:this.bulkMode==='allow', bulkMode:this.bulkMode,
+      permissions:this.modes(),
       historyAllowed: this.historyAllowed,
+      uploadsAllowed: this.browser.uploadsAllowed,
       extensionsAllowed: this.extensionsAllowed,
-      vaultOrigin: this.siteGrant?.origin ?? null,
       fullVault: this.fullVault,
       tokens: this.tokens,
       last: this.last,
       recent: this.recent,
       stats:this.api?.url ? this.usage.summary : undefined,
-      oneTimeTab: [...this.contexts.values()].find((g) => g.account != null)?.id ?? null
     }
   }
   private publish() {
@@ -321,6 +494,8 @@ export class Automation {
     this.publish()
   }
   stop() {
+    this.approvals.clear()
+    this.browser.cancelUploads()
     this.recordings.clear()
     this.workflows.clear()
     this.sheets.clear()
@@ -344,21 +519,25 @@ export class Automation {
     for (const id of this.contexts.keys()) this.remove(id)
     this.publish()
   }
-  accountRemoved(id: number) {
-    if (this.siteGrant?.account === id) this.grant = null
+  accountRemoved() {
     this.vaultRevision++
-    for (const g of this.contexts.values()) if (g.account === id) g.account = undefined
     this.publish()
   }
-  resetVault(grant: ReturnType<Passwords['readGrant']> = null) {
+  resetVault() {
+    this.clearBackup()
+    this.approvals.clear()
+    this.saveVault(null)
+    this.publish()
+  }
+  private saveVault(grant: ReturnType<Passwords['readGrant']>) {
+    this.setAsk('vault',false)
     this.passwords.saveGrant(grant)
     this.grant = grant
     this.vaultRevision++
-    for (const g of this.contexts.values()) g.account = undefined
-    this.publish()
   }
 
   // 页面上下文只用于绑定异步操作的目标，标签页本身无需单独授权。
+  private modalContexts = new WeakMap<WebContents,PageContext>()
   private context(id: number) {
     const tab = this.browser.activeTab
     if (!tab || tab.id !== id || tab.incognito || tab.failedUrl || tab.wc.isDestroyed())
@@ -366,6 +545,16 @@ export class Automation {
     const wc = tab.wc,
       origin = site(wc.getURL())
     if (!origin || origin !== wc.mainFrame.origin) throw Error('请先打开普通网页')
+    if (tab.dialogs?.question?.private) throw Error('用户正在处理私密对话框，请等待')
+    const surface=tab.dialogs?.wc
+    if (surface) {
+      let ctx=this.modalContexts.get(surface)
+      if (!ctx) {
+        ctx={id,wc:surface,origin:'null',dispose:()=>{}}
+        this.modalContexts.set(surface,ctx)
+      }
+      return ctx
+    }
     const current = this.contexts.get(id)
     if (current?.origin === origin && current.wc === wc) return current
     if (current) this.remove(id)
@@ -383,7 +572,6 @@ export class Automation {
         g.memory = undefined
         g.frameSnapshot = undefined
         g.frameList = undefined
-        g.account = undefined
         this.publish()
       }
       if (this.frames?.tab === id) {
@@ -391,14 +579,6 @@ export class Automation {
         this.frames = undefined
       }
     }
-    const clearVault = () => {
-      const g = this.contexts.get(id)
-      if (g?.account) {
-        g.account = undefined
-        this.publish()
-      }
-    }
-    wc.on('did-navigate-in-page', clearVault)
     wc.on('did-navigate', nav)
     wc.once('destroyed', revoke)
     this.contexts.set(id, {
@@ -407,7 +587,6 @@ export class Automation {
       wc,
 
       dispose: () => {
-        wc.off('did-navigate-in-page', clearVault)
         wc.off('did-navigate', nav)
         wc.off('destroyed', revoke)
       }
@@ -426,7 +605,7 @@ export class Automation {
       wildcard
     }))
   }
-  async change(action: AiAction, id = 0, value = 0): Promise<AiState> {
+  async change(action: AiAction, _id = 0, _value = 0): Promise<AiState> {
     if (action === 'stop') this.stop()
     else if (action === 'pause') this.pause('manual')
     else if (action === 'resume') this.resume()
@@ -459,36 +638,10 @@ export class Automation {
       } finally {
         this.starting = false
       }
-    } else if (action === 'allowExtensions' || action === 'denyExtensions') {
-      const enabled = action === 'allowExtensions'
-      this.deps.settings.setAiExtensionsAllowed(enabled)
-      this.extensionsAllowed = enabled
-      if (!enabled) this.deps.transcribe.pauseAiDownloads()
-    } else if (action === 'allowHistory' || action === 'denyHistory') {
-      const enabled = action === 'allowHistory'
-      this.browser.history.setAiAccess(enabled)
-      this.historyAllowed = enabled
-      if (!enabled) this.resetHistorySession()
-    }
-    if (action === 'resetVault') this.resetVault()
-    if (action === 'fullVault') {
-      if (!this.deps.settings.get().passwordManagerEnabled) throw Error('请先开启密码管理')
-      this.resetVault('full')
-    }
-    if (action === 'vault' || action === 'siteVault') {
-      const g = this.context(id)
-      const revision = this.vaultRevision
-      const url = g.wc.getURL()
-      if (
-        !value ||
-        !(await this.accounts()).some((a) => a.id === value) ||
-        this.vaultRevision !== revision ||
-        url !== g.wc.getURL()
-      )
-        throw Error('请选择当前网站的账号')
-      this.check(g, false)
-      this.resetVault(action === 'siteVault' ? { origin: g.origin, account: value } : null)
-      if (action === 'vault') g.account = value
+    } else {
+      const legacy = {allowUploads:'uploads',denyUploads:'uploads',allowExtensions:'extensions',denyExtensions:'extensions',
+        allowHistory:'history',denyHistory:'history',resetVault:'vault',fullVault:'vault'} as const
+      if(Object.hasOwn(legacy,action))return this.permission(legacy[action],action.startsWith('allow')||action==='fullVault'?'allow':'off')
     }
     this.publish()
     return this.state()
@@ -498,13 +651,13 @@ export class Automation {
     const tab = this.browser.activeTab
     if (
       (requireService && !this.api?.url) ||
-      this.contexts.get(g.id) !== g ||
+      (this.contexts.get(g.id) !== g && this.modalContexts.get(g.wc)!==g) ||
       !tab ||
-      tab.wc !== g.wc ||
+      tab.dialogs?.question?.private || tab.surface !== g.wc ||
       tab.incognito ||
       tab.failedUrl ||
       g.wc.isDestroyed() ||
-      site(g.wc.getURL()) !== g.origin ||
+      (!this.modalContexts.has(g.wc) && site(g.wc.getURL()) !== g.origin) ||
       g.wc.mainFrame.origin !== g.origin
     )
       throw Error('请切换到目标普通网页')
@@ -512,6 +665,7 @@ export class Automation {
   private async execute(g: PageContext, name: string, args: Record<string, any>) {
     this.check(g)
     const frame = g.wc.mainFrame
+    args={...args,internalFilePicker:!!this.browser.activeTab?.filesReady?.()}
     const code =
       '(' + pageCommand.toString() + ')(' + [g.origin, name, args].map((v) => JSON.stringify(v)).join(',') + ')'
     const value = await g.wc.executeJavaScriptInIsolatedWorld(4271, [{ code }])
@@ -662,7 +816,8 @@ export class Automation {
     const usage=this.usage, start=Date.now()
     try {
       this.workflows.tool(name,'begin',0)
-      const result=await this.run(name,a)
+      const output=await this.run(name,a)
+      const result=this.approvals.waiting && name!=='app_status'?this.approvals.notice():output
       this.workflows.tool(name,result?.ok===false?'failure':'success',Date.now()-start)
       usage.record(name,Date.now()-start,result)
       return result
@@ -754,7 +909,8 @@ export class Automation {
   }
   private async run(name: string, a: Record<string, any>) {
     if(name==='session_stats') return this.usage.report()
-    if (this.pauseReason && name === 'app_status') return this.operation(name, a)
+    if(name==='app_status')return this.operation(name,a)
+    if(this.approvals.waiting)return this.approvals.notice()
     const read = spatialRead(name,a) || (extensions.some(e => entryName(e.id) === name) && a.action !== 'enable') || ['workflow_fast_response','workflow_help','memory_find','memory_get','workflow_find','workflow_get','workflow_status','workflow_result','record_status','record_result','image_sheet','image_get','app_status', 'model_list', 'model_status', 'browser_tabs', 'browser_wait', 'browser_screenshot',
       'browser_screenshot_region','page_checkpoint','page_locate','page_hit_test','page_assert','page_ready','page_diff',
       'tabs_find', 'page_text', 'page_snapshot', 'page_find', 'page_select', 'page_markdown',
@@ -789,7 +945,27 @@ export class Automation {
       ].slice(0, 20)
       this.publish()
       if (read && this.pauseReason) return await this.operation(name, a)
-      return await this.execution.run(this.revision, () => this.perform(name, a))
+      const t=this.browser.activeTab
+      const layer=t?.dialogs
+      if (!layer || t.incognito || (name==='browser_type' && a.password) || (a.tab!==undefined && a.tab!==t.id) ||
+          !/^(page_|browser_|keyboard_|mouse_)/.test(name) || navigation.has(name))
+        return await this.execution.run(this.revision, () => this.perform(name, a))
+      const changed = () => ({ok:false,code:layer.wc?'DIALOG_PENDING':'DIALOG_CLOSED',
+        modal:!!layer.wc,suggestion:'重新读取 page_snapshot 或 browser_screenshot'})
+      const before=layer.wc
+      if(before) await layer.ready
+      if(before!==layer.wc) return changed()
+      let notify!:()=>void
+      const signal = new Promise<any>(resolve=>{
+        notify=()=>{
+          this.revision++
+          resolve(layer.wc?changed():{ok:true,modal:false,dialogClosed:true})
+        }
+        layer.once('change',notify)
+      })
+      try {
+        return await Promise.race([signal,this.execution.run(this.revision, () => this.perform(name,a))])
+      } finally {layer.off('change',notify)}
     } finally {
       this.busy = false
     }
@@ -801,7 +977,7 @@ export class Automation {
       const tab = this.browser.ordinaryTab(id)
       if (!tab || this.browser.activeTab !== tab) return false
       const origin = site(tab.wc.getURL())
-      if (origin && origin === tab.wc.mainFrame.origin && !tab.wc.isLoadingMainFrame()) return true
+      if (origin && origin === tab.wc.mainFrame.origin && (tab.dialogs?.wc || !tab.wc.isLoadingMainFrame())) return true
       await delay(50)
     }
     return false
@@ -832,12 +1008,12 @@ export class Automation {
     }
   }
 
-  private async historyAction(name: string, a: Record<string, any>) {
+  private async historyAction(name: string, a: Record<string, any>,once=false) {
     const revision = this.historyRevision
     const check = (id?: number) => {
       this.guard()
-      if (!this.historyAllowed || revision !== this.historyRevision)
-        throw Error('用户未授权查看浏览记录，请用户在其他授权中开启浏览记录权限')
+      if ((!once && !this.historyAllowed) || revision !== this.historyRevision)
+        throw Error('用户未授权查看浏览记录，请用户在权限管理中开启浏览记录权限')
       if (id !== undefined && this.browser.activeTab?.id !== id) throw Error('浏览记录页面已切换')
     }
     check()
@@ -953,11 +1129,16 @@ export class Automation {
         return this.operation('record_'+cmd,{tab:g.id,id:a.id})
       }}
   }
-  private async operation(name: string, a: Record<string, any>,boundsOnly=false): Promise<any> {
+  private async operation(name: string, a: Record<string, any>,boundsOnly=false,once?:Permission): Promise<any> {
     if (!this.visible(name)) throw Error('EXTENSION_DISABLED')
-    if (name === 'history_list' || name === 'history_open') return this.historyAction(name, a)
+    const ask=(key:Permission,detail:string)=>this.requestOnce(key,name,detail,()=>this.operation(name,a,boundsOnly,key))
+    if (name === 'history_list' || name === 'history_open') {
+      if (once!=='history' && this.ask.has('history'))return ask('history',name==='history_list'?
+        '搜索浏览记录：'+(a.query||'全部')+'，最多 '+a.limit+' 条':'打开所选浏览记录 #'+a.id)
+      return this.historyAction(name,a,once==='history')
+    }
     const api = this.api
-    if (!this.pauseReason && this.historyPage()) await this.closeHistoryPreview()
+    if (name!=='app_status' && !this.pauseReason && this.historyPage()) await this.closeHistoryPreview()
     this.guard()
     if (!api?.url || api !== this.api) throw Error('服务已关闭')
     if(name==='workflow_run'||name==='workflow_validate'){
@@ -973,30 +1154,51 @@ export class Automation {
     const entry = extensions.find(e => entryName(e.id) === name)
     if (entry) {
       if (a.action === 'enable') {
-        if (!this.extensionsAllowed) throw Error('用户未授权开启拓展，请用户在拓展页手动开启')
+        if(once!=='extensions' && this.ask.has('extensions'))return ask('extensions','开启拓展：'+entry.name)
+        if (once!=='extensions' && !this.extensionsAllowed) throw Error('用户未授权开启拓展，请用户在拓展页手动开启')
         this.native.set(entry.id, true)
       }
       const active = this.deps.settings.enabled(entry.id)
-      return { id: entry.id, name: entry.name, enabled: active, canEnable: this.extensionsAllowed && !this.pauseReason,
-        hint: active ? '请刷新工具列表' : this.extensionsAllowed ? (this.pauseReason ? '恢复操作后可开启' : '可请求开启拓展') : '请用户在拓展页开启' }
+      return { id: entry.id, name: entry.name, enabled: active, canEnable: (this.extensionsAllowed || this.ask.has('extensions')) && !this.pauseReason,
+        hint: active ? '请刷新工具列表' : this.ask.has('extensions') ? '调用 enable 后等待用户审批' : this.extensionsAllowed ? (this.pauseReason ? '恢复操作后可开启' : '可请求开启拓展') : '请用户在拓展页开启' }
     }
     if (!this.visible(name)) throw Error('EXTENSION_DISABLED')
+    if(name==='app_status' && (a.requestLogin||a.requestVerification)){
+      if(a.requestLogin&&a.requestVerification)throw Error('请分别申请登录和人机验证')
+      const tab=this.browser.activeTab
+      const origin=tab&&!tab.incognito&&!tab.wc.isDestroyed()?site(tab.wc.getURL()):null
+      if(!origin||this.pauseReason||a.approvalId||a.abandon)throw Error('请在普通网页、服务未暂停时单独申请权限')
+      if(a.requestVerification){
+        if(!this.ask.has('verification'))return {authorized:false,origin}
+        return this.requestOnce('verification','verification',origin+' · 仅本次验证有效，不含后续验证。',
+          async()=>({authorized:true,origin,scope:'once',message:'用户已亲自确认，授权 AI 在该网站允许代办的范围内代为完成本次验证。仅本次有效，要求本人操作时请用户接管。'}))
+      }
+      const mode=this.modes().login
+      if(mode==='ask')return this.requestOnce('login','login',origin+' · 允许 AI 完成本次登录？',
+        async()=>({authorized:true,origin}))
+      return {authorized:mode==='allow',origin}
+    }
     if (name === 'app_status')
       return {
+        ...(a.abandon?{abandoned:this.approvals.cancel(a.abandon)}:{}),
+        approval:this.approvals.status(a.approvalId),
+        permissions:this.modes(),
+        allAllowed:this.bulkMode==='allow', bulkMode:this.bulkMode,
         version: app.getVersion(),
-        actions: !this.pauseReason,
+        actions: !this.pauseReason && !this.approvals.waiting,
         downloads: !this.pauseReason && this.deps.settings.enabled('video'),
         paused: !!this.pauseReason,
         pauseReason: this.pauseReason,
         pauseUntil: this.pauseUntil,
         remainingSeconds: Math.max(0, Math.ceil((this.pauseUntil - Date.now()) / 1000)),
         onExpiry: this.pauseReason === 'manual' ? 'stop' : this.pauseReason ? 'resume' : null,
-        pollAfterMs: this.pauseReason ? 2000 : 0,
+        pollAfterMs: this.pauseReason || this.approvals.waiting ? 2000 : 0,
         history: this.historyAllowed,
+        uploads: this.browser.uploadsAllowed,
         extensions: this.extensionsAllowed,
         extensionTypes: ['native', 'models'],
         nativeExtensions: extensions.map(e => ({id:e.id, enabled:this.deps.settings.enabled(e.id), entry:entryName(e.id)})),
-        vault: this.fullVault ? 'full' : this.siteGrant ? 'site' : this.state().oneTimeTab ? 'once' : 'off'
+        vault: this.fullVault ? 'full' : 'off'
       }
     if (name.startsWith('model_')) {
       const list = () => {
@@ -1012,7 +1214,9 @@ export class Automation {
       const item = list().find(m => m.id === a.id)
       if (!item) throw Error('未知的转写模型')
       if (name === 'model_status') return item
-      if (!this.extensionsAllowed) throw Error('用户未授权自行下载拓展，请在其他授权中开启后再下载或切换模型')
+      if(once!=='extensions' && this.ask.has('extensions'))return ask('extensions',
+        ({model_download:'下载',model_pause:'暂停下载',model_resume:'继续下载',model_select:'切换到'}[name]||'操作')+'模型：'+item.id)
+      if (once!=='extensions' && !this.extensionsAllowed) throw Error('用户未授权自行下载拓展，请在权限管理中开启后再下载或切换模型')
       if (name === 'model_select') {
         if (!item.ready) throw Error('模型尚未就绪，请先下载并等待校验完成')
         transcribe.selectModel(item.id)
@@ -1030,6 +1234,7 @@ export class Automation {
         id: t.id,
         origin: site(t.url),
         title: t.title,
+        ...(this.browser.ordinaryTab(t.id)?.dialogs?.wc ? {modal:true} : {}),
         active: this.browser.activeTab?.id === t.id
       }))
     if (name === 'tabs_find') {
@@ -1037,7 +1242,7 @@ export class Automation {
       const results = await Promise.all(
         pages.map(async (item) => {
           const target = this.browser.ordinaryTab(item.id)
-          if (!target || !site(target.url) || target.wc.isLoadingMainFrame()) return null
+          if (!target || target.dialogs?.wc || !site(target.url) || target.wc.isLoadingMainFrame()) return null
           const before = target.wc.getURL(),
             origin = site(before)
           if (!origin || target.wc.mainFrame.origin !== origin) return null
@@ -1158,6 +1363,13 @@ export class Automation {
       !site(this.browser.activeTab.wc.getURL())
     )
       await this.waitReady(target.id, 1250)
+    const layer=this.browser.ordinaryTab(target.id)?.dialogs
+    if (layer?.wc) {
+      if (!/^(page_|browser_(click|click_point|type|scroll|key|screenshot|screenshot_region|wait)$|mouse_|keyboard_)/.test(name) || a.password)
+        throw Error('请先处理浏览器弹窗')
+      await layer.ready
+      if (!layer.wc) throw Error('弹窗已关闭，请重新获取快照')
+    }
     const g = this.context(target.id)
     this.check(g)
     const url = g.wc.getURL()
@@ -1525,6 +1737,9 @@ export class Automation {
         return { ...result, frame: a.frame }
       }
       const result = await execute(name)
+      const question=layer?.question
+      if (question) return {...result,page:question.origin,role:'dialog',source:'browser',modal:true,
+        kind:question.kind,message:question.message,requiresUserForAccept:!!question.human}
       g.frameList = result.viewport ? g.wc.mainFrame.framesInSubtree
         .filter(f => f !== g.wc.mainFrame && site(f.url) && site(f.url) === f.origin).slice(0, 48) : []
       if (g.frameList.length) result.frames = g.frameList.map((frame, id) => ({ id, origin: frame.origin }))
@@ -1629,7 +1844,7 @@ export class Automation {
       }
       const current = transcribe.state()
       if (!current.models.some(m => m.id === current.selectedModel && m.ready))
-        throw Error(this.extensionsAllowed ? '转写模型未就绪，请先下载或切换模型' : '转写模型未就绪，请用户下载模型或授权自行下载拓展')
+        throw Error(this.extensionsAllowed || this.ask.has('extensions') ? '转写模型未就绪，请先下载或切换模型' : '转写模型未就绪，请用户下载模型或授权自行下载拓展')
       const previous = current.jobs
       const range = a.start == null && a.end == null ? undefined : { start: a.start ?? 0, end: a.end }
       const task = transcribe.startVideo(item, url, undefined, range)
@@ -1646,8 +1861,13 @@ export class Automation {
       return job.info()
     }
     if (this.suspended) throw Error('正在截帧，请等待或先取消')
-    if (name.startsWith('keyboard_'))
-      return this.keyboard.run(g.wc, name, a, check, () => execute('keyboard_target', {}))
+    if (name.startsWith('keyboard_')) {
+      const shortcut=this.keyboard.clipboardShortcut(name,a.keys)
+      if(shortcut && once!=='clipboard' && this.ask.has('clipboard'))
+        return ask('clipboard',g.origin+' · '+shortcut)
+      return this.keyboard.run(g.wc,name,a,check,()=>execute('keyboard_target',{}),
+        once==='clipboard'||this.modes().clipboard==='allow')
+    }
     if (name==='mouse_replay') {
       this.mouse.release()
       this.keyboard.release()
@@ -1720,40 +1940,40 @@ export class Automation {
     }
     if (name === 'vault_options') {
       const revision = this.vaultRevision
-      if (!this.fullVault && !this.authorizedAccount(g)) throw Error('请先单独授权密码箱')
+      if(once!=='vault' && this.ask.has('vault'))return ask('vault','读取匹配账号的描述和序号：'+g.origin)
+      if (once!=='vault' && !this.fullVault) throw Error('请先单独授权密码箱')
       const choices = await this.accounts()
       check()
       if (this.vaultRevision !== revision) throw Error('授权已变化')
       return choices
-        .filter((c) => this.fullVault || c.id === this.authorizedAccount(g))
         .map(({ description }, account_index) => ({ account_index, description }))
     }
     if (name === 'vault_fill') {
       const revision = this.vaultRevision
-      const id = this.fullVault ? this.passwords.matchingAccount(a.account_index) : this.authorizedAccount(g)
+      if(once!=='vault' && this.ask.has('vault')){
+        const requested=this.passwords.matchingAccount(a.account_index)
+        if(!requested||!(await execute('vault_ready')))throw Error('没有可填充的匹配账号')
+        return this.requestOnce('vault',name,'填入账号 #'+a.account_index+' 的密码：'+g.origin,async()=>{
+          if(this.passwords.matchingAccount(a.account_index)!==requested)throw Error('账号已变化')
+          return this.operation(name,a,boundsOnly,'vault')
+        })
+      }
+      const id = (once==='vault'||this.fullVault) ? this.passwords.matchingAccount(a.account_index) : undefined
       if (!id || !(await execute('vault_ready'))) throw Error('密码箱未授权或没有匹配当前网站的账号')
       check()
       await this.passwords.fillAuthorized(id, () => {
         check()
-        return revision === this.vaultRevision && (this.fullVault || this.authorizedAccount(g) === id)
+        return revision === this.vaultRevision && (this.fullVault || (once==='vault' && this.ask.has('vault')))
       })
-      g.account = undefined
       this.publish()
       const next = await execute('page_snapshot', {}).catch(() => null)
       return { requested: true, snapshot: next?.snapshot, submits: next?.elements.map((el: any) => el.id) ?? [] }
     }
     if (name === 'browser_type' && a.password) {
       if (!g.origin.startsWith('https:')) throw Error('密码只可用于安全连接')
-      const result = await dialog.showMessageBox(this.browser.window!, {
-        type: 'question',
-        buttons: ['取消', '仅允许这一次'],
-        defaultId: 0,
-        cancelId: 0,
-        message: '允许 AI 输入它提供的密码？',
-        detail: '仅限 ' + g.origin + ' 的当前登录表单。此操作不会保存密码。'
-      })
+      if(once!=='passwordInput'&&this.ask.has('passwordInput'))return ask('passwordInput','输入密码的网站：'+g.origin)
+      if(once!=='passwordInput'&&this.modes().passwordInput!=='allow')throw Error('未授权 AI 输入它提供的密码')
       check()
-      if (result.response !== 1) throw Error('用户未确认')
       a.confirmed = true
     }
     if (name === 'video_frame') {
@@ -1804,6 +2024,10 @@ export class Automation {
     }
     if (['browser_click', 'browser_type', 'browser_key'].includes(name)) {
       const rect = await execute(name, { ...a, preview: true, text: '' })
+      if (rect.filePicker && name==='browser_click') {
+        return this.mouse.run(g.wc,'mouse_click',{x:Math.floor(rect.x+rect.width/2),y:Math.floor(rect.y+rect.height/2),
+          unit:'px',button:'left',count:1,holdMs:25},check,execute)
+      }
       const tab = this.browser.activeTab
       const win = this.browser.window
       if (win && tab?.id === g.id) {

@@ -1,3 +1,7 @@
+import type { Permission } from '../shared/permissions'
+import { writeFile } from 'node:fs/promises'
+import { interceptFiles } from './dialogFiles'
+import { DialogLayer, type Question } from './dialogLayer'
 import { AiPointer } from './automation/pointer'
 import { webAddress } from '../shared/address'
 import {
@@ -5,7 +9,6 @@ import {
   BrowserWindow,
   Menu,
   WebContentsView,
-  dialog,
   nativeTheme,
   shell,
   type ContextMenuParams,
@@ -31,7 +34,7 @@ export const APP_NAME = 'CourseNeedMe'
 const HOME_TITLE = '新建标签页'
 /** 这些协议之外的都是要交给系统里其他程序处理的链接。 */
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'file:', 'data:', 'about:', 'blob:', 'devtools:'])
-/** 无需确认即可直接唤起外部程序的协议。 */
+/** 允许新窗口提出打开请求的外部协议。 */
 const TRUSTED_PROTOCOLS = new Set(['mailto:', 'tel:'])
 const MAX_CLOSED_TABS = 50
 
@@ -55,6 +58,12 @@ const aspectRatios = ['16:9','16:10','4:3','3:2','1:1','21:9','9:16','3:4']
 const resolutions = ['390×844','768×1024','1024×768','1280×720','1366×768','1440×900','1920×1080','2560×1440','3840×2160']
 
 class Tab {
+  retry?: () => void
+  leaving = 0
+  resetUploads?: () => void
+  filesReady?: () => boolean
+  dialogs?: DialogLayer
+  get surface() { return this.dialogs?.wc ?? this.wc }
   viewport: Viewport = { mode: 'window' }
   fit = 1
   emulating = false
@@ -129,10 +138,21 @@ export class Browser {
   private win: BrowserWindow | null = null
   onPickerNavigation?: () => void
   onLoginContextChange?: () => void
+  permissionRevision=0
+  approveAction?: (wc:WebContents,key:Permission,detail:string)=>Promise<boolean>
+  askUpload?: (origin:string,valid:()=>boolean)=>Promise<boolean>|undefined
+  cancelUploads(){for(const tab of this.ordered())tab.resetUploads?.()}
+  get uploadsAllowed() { return this.deps.settings.aiUploadsAllowed }
+  setUploadsAllowed(value:boolean) {
+    this.deps.settings.setAiUploadsAllowed(value)
+    for(const tab of this.ordered()) tab.resetUploads?.()
+  }
   aiControlsPage?: () => boolean
   aiModifiers?: (wc: WebContents) => Electron.InputEvent['modifiers']
   private injecting?: WebContents
   sendAiInput(wc: WebContents, event: Electron.MouseInputEvent | Electron.MouseWheelInputEvent | Electron.KeyboardInputEvent) {
+    if (this.activeTab?.dialogs?.question?.private && wc === this.activeTab.dialogs.wc) return
+    if (this.activeTab?.dialogs?.wc && wc === this.activeTab.wc && !['mouseUp','keyUp'].includes(event.type)) return
     if (event.type.startsWith('mouse'))
       event.modifiers = [...(event.modifiers ?? []), ...(this.aiModifiers?.(wc) ?? [])]
     this.injecting = wc
@@ -400,8 +420,7 @@ export class Browser {
         // 视频常常嵌在内嵌框架里（播放器、嵌入代码），注入脚本需要在每个框架里运行才能发现它们。
         nodeIntegrationInSubFrames: true,
         autoplayPolicy: 'no-user-gesture-required',
-        safeDialogs: true,
-        safeDialogsMessage: '阻止此页面再创建更多对话框',
+        disableDialogs: true,
         spellcheck: false
       }
     })
@@ -417,6 +436,54 @@ export class Browser {
       this.activateTab(tab.id)
       return tab
     }
+    const dialogs = tab.dialogs = new DialogLayer(tab.wc, this.win!, () => this.activeTab === tab,
+      wc => this.installShortcuts(wc), () => { if (this.activeTab === tab) this.layout() },
+      () => !!this.aiControlsPage?.(),(key,detail)=>this.approveAction?.(tab.wc,key,detail)??Promise.resolve(false))
+    const picker=interceptFiles(tab.wc,dialogs,()=>!!this.aiControlsPage?.() || this.activeTab!==tab,
+      ()=>!tab.incognito && this.uploadsAllowed,
+      (origin,valid)=>this.activeTab===tab&&!tab.incognito?this.askUpload?.(origin,valid):undefined)
+    tab.filesReady=picker.ready
+    tab.resetUploads=picker.reset
+    tab.wc.ipc.handle('cnm:picker',(event,kind,initial,choices)=>{
+      const origin=event.senderFrame?.origin
+      if(!origin || !/^https?:/.test(origin) || typeof initial!=='string' || !Array.isArray(choices) ||
+         choices.length>1000 || choices.some(o=>typeof o!=='string'||o.length>200))return null
+      if(kind==='select')return dialogs.ask({kind,origin,message:'选择选项',choices,cancel:'取消'})
+      const labels:Record<string,string>={date:'日期 YYYY-MM-DD',time:'时间 HH:mm',month:'月份 YYYY-MM',
+        week:'周 YYYY-Www','datetime-local':'日期与时间 YYYY-MM-DDTHH:mm',color:'颜色 #RRGGBB'}
+      if(!Object.hasOwn(labels,kind))return null
+      return dialogs.ask({kind,origin,message:labels[kind],initial:initial.slice(0,60),cancel:'取消'})
+    })
+    tab.wc.ipc.on('cnm:print',event=>{
+      const origin=event.senderFrame?.origin
+      if (!origin || event.senderFrame!==tab.wc.mainFrame || !/^https?:/.test(origin))return
+      const url=tab.wc.getURL()
+      void dialogs.ask({kind:'print',origin,message:'打印当前页面',choices:['保存 PDF 到下载目录','系统打印（仅用户）'],
+        cancel:'取消'}).then(async answer=>{
+          if(answer===null || tab.wc.isDestroyed() || tab.wc.getURL()!==url || this.activeTab!==tab)return
+          if (answer==='1') {
+            if (!this.aiControlsPage?.() || await this.approveAction?.(tab.wc,'menu',origin+' · 打开系统打印')){
+              if(this.activeTab===tab&&!tab.wc.isDestroyed()&&tab.wc.getURL()===url)tab.wc.print()
+            }
+            return
+          }
+          const pdf=await tab.wc.printToPDF({printBackground:true})
+          const file='CourseNeedMe-'+Date.now()+'.pdf'
+          await writeFile(join(this.deps.settings.downloadDir,file),pdf,{flag:'wx'})
+          this.deps.notify('info','已保存 '+file)
+        }).catch(()=>this.deps.notify('error','无法保存网页 PDF'))
+    })
+    tab.wc.ipc.on('cnm:dialog', (event, kind, message, initial) => {
+      const origin = event.senderFrame?.origin
+      if (!origin || !/^https?:/.test(origin) || !['alert','confirm','prompt'].includes(kind) ||
+          typeof message !== 'string' || typeof initial !== 'string') {
+        event.returnValue = null
+        return
+      }
+      void dialogs.ask({kind, origin, message:message.slice(0,8192),
+        initial:kind==='prompt'?initial.slice(0,8192):undefined,
+        cancel:kind==='alert'?undefined:'取消'}).then(value=>{event.returnValue=value})
+    })
     this.attach(tab)
     if (opts.active !== false) this.activateTab(tab.id)
     if (popup) {
@@ -437,6 +504,7 @@ export class Browser {
     if (!tab) return
     const index = this.order.indexOf(id)
     if (this.activeId === id) this.onLoginContextChange?.()
+    tab.dialogs?.clear()
     this.tabs.delete(id)
     this.order.splice(index, 1)
     if (tab.historyId && !tab.incognito) {
@@ -476,6 +544,7 @@ export class Browser {
       this.onLoginContextChange?.()
     }
     this.activeId = id
+    if (previous && previous !== tab) previous.dialogs?.layout(previous.view.getBounds(), previous.fit)
     const win = this.win
     if (win && !win.isDestroyed()) {
       const root = win.contentView
@@ -485,7 +554,7 @@ export class Browser {
       this.layout()
     }
     if (tab.historyPage) win?.webContents.focus()
-    else if (!tab.wc.isDestroyed()) tab.wc.focus()
+    else if (!tab.wc.isDestroyed()) tab.surface.focus()
     this.emitTabs()
     this.emitVideos(tab.wc.id)
     this.emitTargetUrl('')
@@ -509,6 +578,7 @@ export class Browser {
   private async load(tab: Tab, url: string): Promise<void> {
     tab.failedUrl = null
     try {
+      tab.retry=()=>void this.load(tab,url)
       await tab.wc.loadURL(url)
     } catch {
       // 加载失败由 did-fail-load 统一处理；被新导航取代时也会在这里抛出。
@@ -549,11 +619,19 @@ export class Browser {
   }
 
   goBack(): void {
-    this.activeTab?.wc.navigationHistory.goBack()
+    const tab = this.activeTab
+    if (tab) {
+      tab.retry=()=>tab.wc.navigationHistory.goBack()
+      tab.retry()
+    }
   }
 
   goForward(): void {
-    this.activeTab?.wc.navigationHistory.goForward()
+    const tab = this.activeTab
+    if (tab) {
+      tab.retry=()=>tab.wc.navigationHistory.goForward()
+      tab.retry()
+    }
   }
 
   reload(ignoreCache = false): void {
@@ -568,6 +646,7 @@ export class Browser {
       void this.openHome(tab)
       return
     }
+    tab.retry=()=>ignoreCache?tab.wc.reloadIgnoringCache():tab.wc.reload()
     if (ignoreCache) tab.wc.reloadIgnoringCache()
     else tab.wc.reload()
   }
@@ -586,7 +665,7 @@ export class Browser {
   focusActiveView(): void {
     const tab = this.activeTab
     if (tab?.historyPage) this.win?.webContents.focus()
-    else if (tab && !tab.wc.isDestroyed()) tab.wc.focus()
+    else if (tab && !tab.wc.isDestroyed()) tab.surface.focus()
   }
 
   /* --------------------------------- 页面事件 -------------------------------- */
@@ -693,26 +772,35 @@ export class Browser {
     })
 
     wc.on('unresponsive', () => {
-      const win = this.win
-      if (!win) return
-      void dialog
-        .showMessageBox(win, {
-          type: 'warning',
-          title: '页面没有响应',
-          message: '这个页面没有响应',
-          detail: `${tab.title || tab.url}\n\n可以继续等待，或者强制重新加载该页面。`,
-          buttons: ['继续等待', '强制重新加载'],
-          defaultId: 0,
-          cancelId: 0,
-          noLink: true
-        })
-        .then(({ response }) => {
-          if (response === 1 && !wc.isDestroyed()) {
-            wc.forcefullyCrashRenderer()
-            wc.reload()
-          }
+      if (tab.dialogs?.wc) return
+      void this.ask(wc,{kind:'unresponsive',origin:wc.mainFrame.origin,message:'这个页面没有响应',
+        cancel:'继续等待',accept:'强制重新加载'}).then(answer=>{
+        if(answer!==null && !wc.isDestroyed()) {
+          wc.forcefullyCrashRenderer()
+          wc.reload()
+        }
+      })
+    })
+
+    wc.on('will-prevent-unload', event => {
+      if (tab.leaving && Date.now()<tab.leaving) {
+        tab.leaving=0
+        event.preventDefault()
+        return
+      }
+      if (tab.dialogs?.question?.kind==='leave') return
+      const retry=tab.retry
+      const page=wc.getURL()
+      void this.ask(wc,{kind:'leave',origin:wc.mainFrame.origin,
+        message:'此页面可能有未保存的更改。'+(retry?'确定离开吗？':'允许接下来 5 秒内再次尝试离开吗？'),
+        cancel:'留在此页',accept:retry?'离开':'允许重试'}).then(value=>{
+          if(value===null || wc.isDestroyed() || page!==wc.getURL())return
+          tab.leaving=Date.now()+5000
+          retry?.()
         })
     })
+    wc.on('did-navigate',()=>{tab.leaving=0;tab.retry=undefined})
+    wc.on('did-stop-loading',()=>{tab.retry=undefined})
 
     wc.on('render-process-gone', (_event, details) => {
       if (details.reason === 'clean-exit') return
@@ -720,7 +808,7 @@ export class Browser {
     })
 
     wc.on('context-menu', (_event, params) => this.showContextMenu(tab, params))
-    wc.on('will-navigate', (details) => this.handleExternalProtocol(details))
+    wc.on('will-navigate', (details) => this.handleExternalProtocol(tab,details))
     wc.setWindowOpenHandler((details) => {
       const url = details.url || 'about:blank'
       if (url === 'about:blank' || /^https?:\/\//i.test(url)) {
@@ -756,8 +844,8 @@ export class Browser {
     void tab.wc.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => undefined)
   }
 
-  /** http(s) 之外的协议交给系统处理；非常见协议先征得用户同意。 */
-  private handleExternalProtocol(details: { url: string; isMainFrame: boolean; isSameDocument: boolean; preventDefault: () => void }): void {
+  /** 在来源标签页确认后再交给外部应用。 */
+  private handleExternalProtocol(tab:Tab,details: { url: string; isMainFrame: boolean; isSameDocument: boolean; preventDefault: () => void }): void {
     if (!details.isMainFrame || details.isSameDocument) return
     let protocol = ''
     try {
@@ -767,29 +855,15 @@ export class Browser {
     }
     if (SAFE_PROTOCOLS.has(protocol)) return
     details.preventDefault()
-    const win = this.win
-    if (!win) return
-    const open = (): void => {
-      void shell.openExternal(details.url).catch(() => undefined)
-    }
-    if (TRUSTED_PROTOCOLS.has(protocol)) {
-      open()
-      return
-    }
-    void dialog
-      .showMessageBox(win, {
-        type: 'question',
-        title: '打开外部应用',
-        message: `要打开「${protocol.replace(/:$/, '')}」链接吗？`,
-        detail: `${details.url}\n\n此链接需要由电脑上的其他程序打开。只有在您信任该网站的情况下才继续。`,
-        buttons: ['取消', '打开'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true
-      })
-      .then(({ response }) => {
-        if (response === 1) open()
-      })
+    this.confirmExternal(tab, protocol, details.url)
+  }
+
+  private confirmExternal(tab:Tab, protocol:string, url:string) {
+    const wc=tab.wc
+    if (!/^(https?):/.test(wc.mainFrame.origin) || /^(javascript|vbscript):/.test(protocol)) return
+    void this.ask(wc,{kind:'external',origin:wc.mainFrame.origin,
+      message:'打开外部应用处理 '+protocol+' 链接？',accept:'打开',cancel:'取消',human:true,permission:'external'})
+      .then(answer=>{if(answer!==null && !wc.isDestroyed()) void shell.openExternal(url).catch(()=>undefined)})
   }
 
   /** 所有新窗口请求都在本窗口里以新标签页打开。 */
@@ -803,7 +877,7 @@ export class Browser {
       return
     }
     if (!SAFE_PROTOCOLS.has(protocol)) {
-      if (TRUSTED_PROTOCOLS.has(protocol)) void shell.openExternal(url).catch(() => undefined)
+      if (TRUSTED_PROTOCOLS.has(protocol)) this.confirmExternal(from,protocol,url)
       return
     }
     this.newTab(url, { after: from.id, active: disposition !== 'background-tab' })
@@ -811,8 +885,21 @@ export class Browser {
 
   private showContextMenu(tab: Tab, params: ContextMenuParams): void {
     const win = this.win
-    if (!win || this.isAiMouse?.(tab.wc, {type: 'contextmenu', x: params.x, y: params.y})) return
-    showContextMenu(win, tab.wc, params, {
+    if (!win || tab.dialogs?.wc) return
+    showContextMenu(tab.wc, params, {
+      choose: async options => {
+        const value=await this.ask(tab.wc,{kind:'menu',origin:tab.wc.mainFrame.origin,
+          message:'页面菜单', choices:options,cancel:'取消'})
+        if(value===null || this.activeTab!==tab) return -1
+        const index=Number(value)
+        if (this.aiControlsPage?.() && !['返回','前进','重新加载'].includes(options[index])) {
+          const label=options[index]
+          if(!label||label==='检查元素')return -1
+          const key=/复制|剪切|粘贴/.test(label)?'clipboard':'menu'
+          if(!await this.approveAction?.(tab.wc,key,tab.wc.mainFrame.origin+' · '+label)||this.activeTab!==tab)return -1
+        }
+        return index
+      },
       canGoBack: tab.canGoBack,
       canGoForward: tab.canGoForward,
       back: () => tab.wc.navigationHistory.goBack(),
@@ -937,11 +1024,11 @@ export class Browser {
 
   syncPageHover() {
     const tab = this.activeTab
-    if (!tab || tab.wc.isDestroyed() || !this.aiControlsPage?.() || !/^https?:/.test(tab.wc.getURL())) return
+    if (!tab || tab.dialogs?.question?.private || tab.wc.isDestroyed() || !this.aiControlsPage?.() || !/^https?:/.test(tab.wc.getURL())) return
     const bounds = tab.view.getBounds()
     const point = this.aiPointer.coordinates(bounds.width, bounds.height)
     if (point && bounds.width && bounds.height)
-      this.sendAiInput(tab.wc, {type: 'mouseMove', x: point.x, y: point.y})
+      this.sendAiInput(tab.surface, {type: 'mouseMove', x: point.x, y: point.y})
   }
 
   private restorePointer(glide = false): void {
@@ -954,8 +1041,14 @@ export class Browser {
     this.syncPageHover()
   }
 
+  ask(wc: WebContents, question: Question) {
+    return this.ordered().find(t=>t.wc===wc)?.dialogs?.ask(question) ?? Promise.resolve(null)
+  }
+
   private layout(): void {
     this.layoutPage()
+    const tab=this.activeTab
+    tab?.dialogs?.layout(tab.view.getBounds(),tab.fit)
     this.restorePointer()
   }
 
@@ -996,7 +1089,7 @@ export class Browser {
 
   private installShortcuts(wc: WebContents): void {
     wc.on('before-mouse-event', (event, mouse) => {
-      if (this.injecting === wc || wc !== this.activeTab?.wc || !this.aiControlsPage?.()) return
+      if (this.injecting === wc || wc !== this.activeTab?.surface || !this.aiControlsPage?.()) return
       if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter' || mouse.type === 'mouseLeave') {
         event.preventDefault()
       } else if (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel') {
@@ -1008,7 +1101,7 @@ export class Browser {
       if (wc === this.activeTab?.wc) this.syncPageHover()
     })
     wc.on('cursor-changed', (_, shape) => {
-      if (wc === this.activeTab?.wc && this.aiControlsPage?.()) this.aiPointer.setShape(shape)
+      if (wc === this.activeTab?.surface && this.aiControlsPage?.()) this.aiPointer.setShape(shape)
     })
     wc.ipc.on('course:user-input', (event, input) => {
       if (!input || !this.isAiMouse?.(wc, {...input,frameId:event.senderFrame?.frameTreeNodeId})) this.onUserInput?.()

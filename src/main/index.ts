@@ -1,8 +1,9 @@
+import { siteKeys, mediaPermissions } from '../shared/permissions'
 import { classicHeaders } from './classicPolicy'
 import { mkdirSync } from 'node:fs'
 import { trackNetwork } from './automation/network'
 import { randomUUID } from 'node:crypto'
-import { app, BrowserWindow, dialog, Menu, session, type Session } from 'electron'
+import { app, BrowserWindow, Menu, session, type Session } from 'electron'
 import { join } from 'node:path'
 import type { FfmpegInfo, ToastLevel } from '../shared/types'
 import { configureDirectHosts } from './directHosts'
@@ -115,7 +116,7 @@ if (!app.requestSingleInstanceLock()) {
     function wireSession(ses: Session): void {
       installNetworkSniffer(ses, registry, () => settings.enabled('video'), () =>
         ses === browserSession && settings.enabled('classic') && settings.get().classicSites.includes('https://www.4399.com'))
-      installPermissionHandler(ses)
+      installPermissionHandler(ses, () => browser)
       ses.on('will-download', (_event, item, wc) => {
         if (!settings.enabled('video')) return
         downloadManager.attachBrowserItem(item, wc && !wc.isDestroyed() ? wc.getURL() : '', !ses.isPersistent())
@@ -217,7 +218,7 @@ function installNetworkSniffer(ses: Session, registry: VideoRegistry, active: ()
   })
 }
 
-const AUTO_GRANT = new Set(['fullscreen', 'automatic-fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'screen-wake-lock'])
+const AUTO_GRANT = new Set(['fullscreen', 'automatic-fullscreen', 'pointerLock', 'screen-wake-lock'])
 const AUTO_DENY = new Set([
   'openExternal',
   'mediaKeySystem',
@@ -260,8 +261,10 @@ const PERMISSION_TEXT: Record<string, string> = {
 }
 
 /** 像普通浏览器一样：无害的直接放行，敏感的询问用户，其余按默认处理。 */
-function installPermissionHandler(ses: Session): void {
+function installPermissionHandler(ses: Session, current: () => Browser | null): void {
+  const requests=new WeakMap<Electron.WebContents,Map<string,Promise<boolean>>>()
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if(permission==='clipboard-sanitized-write'&&!current()?.aiControlsPage?.())return callback(true)
     if (AUTO_GRANT.has(permission)) return callback(true)
     if (AUTO_DENY.has(permission)) return callback(false)
 
@@ -274,18 +277,32 @@ function installPermissionHandler(ses: Session): void {
       origin = details.requestingUrl
     }
     const action = PERMISSION_TEXT[permission] ?? `使用「${permission}」权限`
-    void dialog
-      .showMessageBox(win, {
-        type: 'question',
-        title: '权限请求',
-        message: `${origin} 想要${action}`,
-        detail: `来源页面：${details.requestingUrl}\n\n只有在您信任此网站时才允许。`,
-        buttons: ['拒绝', '允许'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true
-      })
-      .then(({ response }) => callback(response === 1))
+    const target = current()
+    if (!target) return callback(false)
+    let cache=requests.get(wc)
+    if (!cache) {
+      cache=new Map()
+      requests.set(wc,cache)
+      wc.once('did-navigate',()=>requests.delete(wc))
+    }
+    const required=permission==='media'?mediaPermissions('mediaTypes' in details?details.mediaTypes:undefined):[siteKeys[permission]]
+    const key=JSON.stringify([origin,permission,required,target.permissionRevision])
+    let answer=cache.get(key)
+    if (!answer) {
+      const frame=wc.mainFrame
+      answer=(async()=>{
+        for(const item of required){
+          if(wc.isDestroyed()||wc.mainFrame!==frame)return false
+          const label=item==='camera'?'使用摄像头':item==='microphone'?'使用麦克风':action
+          if(await target.ask(wc,{kind:'permission',origin,message:'此网站想要'+label,
+            cancel:'拒绝',accept:'允许',human:true,permission:item})===null)return false
+        }
+        return !wc.isDestroyed()&&wc.mainFrame===frame
+      })().catch(()=>false)
+      cache.set(key,answer)
+      void answer.then(granted=>{if(granted)cache.delete(key)})
+    }
+    void answer.then(callback)
   })
 }
 

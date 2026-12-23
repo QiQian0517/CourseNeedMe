@@ -485,7 +485,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       !(node instanceof HTMLElement || (graphic && node instanceof SVGElement)) ||
       secretPage() ||
       (a.mouse && node.shadowRoot) ||
-      (!(a.mouse && !a.coordinateClick && node instanceof HTMLInputElement && node.type === 'range') &&
+      (!(node instanceof HTMLInputElement && (origin==='null' || (node.type==='file' && a.internalFilePicker))) && !(a.mouse && !a.coordinateClick && node instanceof HTMLInputElement && node.type === 'range') &&
         node.closest('iframe,embed,object,form,input,textarea,select,label,a[download]'))
     )
       throw Error('此处不允许坐标点击')
@@ -520,7 +520,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     }
     const field = el instanceof HTMLInputElement
     if (name === 'browser_click') {
-      if (field && ['file', 'password'].includes(el.type)) throw Error('请手动操作')
+      if (field && (el.type==='password'||(el.type==='file'&&!a.internalFilePicker))) throw Error('请手动操作')
       if (el instanceof HTMLAnchorElement && (!clean(el.href) || el.hasAttribute('download')))
         throw Error('不支持此链接')
       if (
@@ -580,8 +580,8 @@ export async function pageCommand(origin: string, name: string, a: Record<string
         el.dispatchEvent(new Event('input', { bubbles: true }))
         el.dispatchEvent(new Event('change', { bubbles: true }))
       } else {
-        if (el instanceof HTMLSelectElement) throw Error('原生下拉框请在 browser_click 中传 option 选项编号')
-        if (a.preview) return rect
+        if (el instanceof HTMLSelectElement && (el.multiple || el.size>1)) throw Error('请选择普通单选下拉框')
+        if (a.preview) return field && el.type==='file' ? {...rect, filePicker:true} : rect
         if (el instanceof HTMLInputElement && el.type==='number') el.focus({preventScroll:true})
         el.click()
       }

@@ -17,6 +17,62 @@ const MAX_THUMB_CHARS = 240_000
 type ThumbState = { url: string; data: string | null; settled: boolean }
 
 ipcRenderer.on('course:learning-dispose',(_,key)=>domWatch(key,'dispose',{}))
+// Preserve synchronous browser semantics while the independent dialog view stays responsive.
+if (/^https?:$/.test(location.protocol)) {
+  contextBridge.exposeInMainWorld('__cnmQuestion', (kind:string, message:string, initial:string) =>
+    ipcRenderer.sendSync('cnm:dialog',kind,message.slice(0,8192),initial.slice(0,8192)))
+  contextBridge.exposeInMainWorld('__cnmPrint',()=>ipcRenderer.send('cnm:print'))
+  contextBridge.executeInMainWorld({func:()=>{
+    window.print = (window as any).__cnmPrint
+    const ask = (window as any).__cnmQuestion
+    window.alert = (message = '') => { ask('alert',String(message),'') }
+    window.confirm = (message = '') => ask('confirm',String(message),'') !== null
+    window.prompt = (message = '',initial = '') => ask('prompt',String(message),String(initial))
+  }})
+}
+// Native picker popups live outside the page surface. Preserve normal keyboard editing.
+if (/^https?:$/.test(location.protocol)) {
+  const formats:Record<string,string>={date:'YYYY-MM-DD',time:'HH:mm',month:'YYYY-MM',week:'YYYY-Www',
+    'datetime-local':'YYYY-MM-DDTHH:mm',color:'#RRGGBB'}
+  const choose = (event:Event)=>{
+    const el=event.composedPath()[0]
+    if(event.defaultPrevented || !(el instanceof HTMLSelectElement || el instanceof HTMLInputElement) ||
+      el.matches(':disabled') || (event instanceof MouseEvent && event.button!==0))return
+    if(el instanceof HTMLSelectElement){
+      if(el.multiple || el.size>1 || (event.type!=='mousedown' && event.type!=='keydown' &&
+        !(event instanceof MouseEvent && event.detail===0)))return
+      const options=Array.from(el.options).filter(o=>!o.matches(':disabled')&&!o.hidden)
+      if(!options.length || options.length>1000)return
+      event.preventDefault()
+      el.focus()
+      const labels=options.map(o=>o.label.slice(0,200))
+      void ipcRenderer.invoke('cnm:picker','select','',labels).then(value=>{
+        if(value===null || !el.isConnected || el.matches(':disabled'))return
+        const next=options[Number(value)]
+        if(!next || next.closest('select')!==el || next.matches(':disabled') || next.selected ||
+           next.label.slice(0,200)!==labels[Number(value)])return
+        el.selectedIndex=next.index
+        el.dispatchEvent(new Event('input',{bubbles:true}))
+        el.dispatchEvent(new Event('change',{bubbles:true}))
+      }).catch(()=>{})
+    }else if(el.type in formats && event.type==='click' && !el.readOnly){
+      event.preventDefault()
+      const type=el.type, initial=el.value
+      void ipcRenderer.invoke('cnm:picker',type,initial,[]).then(value=>{
+        if(value===null || !el.isConnected || el.type!==type || el.readOnly || el.matches(':disabled') || el.value!==initial)return
+        const test=el.cloneNode() as HTMLInputElement
+        test.value=value
+        if((value && !test.value) || !test.validity.valid || test.value===initial)return
+        el.value=test.value
+        el.dispatchEvent(new Event('input',{bubbles:true}))
+        el.dispatchEvent(new Event('change',{bubbles:true}))
+      }).catch(()=>{})
+    }
+  }
+  document.addEventListener('mousedown',choose)
+  document.addEventListener('click',choose)
+  document.addEventListener('keydown',e=>{if(e.key==='F4'||(e.altKey&&e.key==='ArrowDown'))choose(e)})
+}
 const isTopFrame = window.self === window.top
 // Legacy scripts may call attachEvent before DOMContentLoaded. Only ask for a boolean.
 if (isTopFrame && /^https?:$/.test(location.protocol) && ipcRenderer.sendSync('course:classic-active', location.origin)) {

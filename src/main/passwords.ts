@@ -229,20 +229,17 @@ export class Passwords {
     if (!this.enabled) return null
     const row = this.database().prepare('SELECT * FROM ai_grant WHERE slot=1').get()
     if (row?.mode === 'full') return 'full' as const
-    if (row?.mode === 'site' && typeof row.origin === 'string' && typeof row.account === 'number')
-      return { origin: row.origin, account: row.account }
+    if (row) this.saveGrant(null)
     return null
   }
 
-  saveGrant(grant: 'full' | {origin: string; account: number} | null) {
+  saveGrant(grant: 'full' | null) {
     if (!grant) {
       this.database().exec('DELETE FROM ai_grant')
       return
     }
     if (!this.enabled) throw Error('请先开启密码管理')
-    const stmt = this.database().prepare('INSERT OR REPLACE INTO ai_grant VALUES(1,?,?,?)')
-    if (grant === 'full') stmt.run('full', null, null)
-    else stmt.run('site', grant.origin, grant.account)
+    this.database().prepare("INSERT OR REPLACE INTO ai_grant VALUES(1,'full',NULL,NULL)").run()
   }
 
   private origin(wc?: WebContents): string | null {

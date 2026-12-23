@@ -34,7 +34,9 @@ const ENUM_VALUES: Partial<Record<keyof Settings, readonly string[]>> = {
 export class SettingsStore {
   private data: Settings
 
+  readonly freshProfile:boolean
   constructor(private readonly file: string) {
+    this.freshProfile=!existsSync(file)&&!existsSync(file+".ai-ask")
     const saved = this.read()
     this.data = { ...DEFAULT_SETTINGS, ...saved }
     if (!Array.isArray(saved.classicSites) && Array.isArray(saved.disabledExtensions))
@@ -94,6 +96,56 @@ export class SettingsStore {
   // catalog is covered; new executable extension types must not inherit this grant.
   private get modelGrantFile(): string {
     return this.file + '.ai-models'
+  }
+
+  readExtraPermissions():string[] {
+    try{
+      const keys=JSON.parse(readFileSync(this.file+'.ai-extra','utf8'))
+      return Array.isArray(keys)?keys:[]
+    }catch{return []}
+  }
+  writeExtraPermissions(keys:string[]){
+    const path=this.file+'.ai-extra'
+    mkdirSync(dirname(path),{recursive:true})
+    writeFileSync(path+'.tmp',JSON.stringify(keys),{mode:0o600})
+    renameSync(path+'.tmp',path)
+  }
+
+  readPermissionBackup() {
+    try {return JSON.parse(readFileSync(this.file+'.ai-before-all','utf8'))}
+    catch {return null}
+  }
+  writePermissionBackup(value:unknown) {
+    const path=this.file+'.ai-before-all'
+    if(!value)return rmSync(path,{force:true})
+    mkdirSync(dirname(path),{recursive:true})
+    writeFileSync(path+'.tmp',JSON.stringify(value),{mode:0o600})
+    renameSync(path+'.tmp',path)
+  }
+
+  readAsk(): string[] {
+    try {
+      const keys=JSON.parse(readFileSync(this.file+'.ai-ask','utf8'))
+      return Array.isArray(keys)?keys:[]
+    } catch {return []}
+  }
+  writeAsk(keys:string[]) {
+    const path=this.file+'.ai-ask'
+    mkdirSync(dirname(path),{recursive:true})
+    writeFileSync(path+'.tmp',JSON.stringify(keys),{mode:0o600})
+    renameSync(path+'.tmp',path)
+  }
+
+  get aiUploadsAllowed(): boolean {
+    try { return readFileSync(this.file+'.ai-uploads','utf8')==='uploads-v1' }
+    catch { return false }
+  }
+
+  setAiUploadsAllowed(enabled:boolean):void {
+    const file=this.file+'.ai-uploads'
+    if (!enabled) return rmSync(file,{force:true})
+    mkdirSync(dirname(file),{recursive:true})
+    writeFileSync(file,'uploads-v1',{mode:0o600})
   }
 
   get aiExtensionsAllowed(): boolean {

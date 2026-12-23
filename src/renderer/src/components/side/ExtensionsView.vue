@@ -40,7 +40,7 @@ async function toggle(id: ExtensionId) {
       </footer>
       <p v-if="ext.id === 'video'" class="note">关闭后隐藏相关侧栏，暂停下载，停止转写和截帧，并清理临时录制。模型与记录保留。</p>
     </article>
-    <p v-if="store.ai?.extensionsAllowed" class="note">你已授权 AI 自行开启拓展，可在「AI 控制 → 其他授权」撤销。</p>
+    <p v-if="store.ai?.extensionsAllowed" class="note">你已授权 AI 自行开启拓展，可在「AI 控制 → 权限管理」撤销。</p>
   </section>
 </template>
 

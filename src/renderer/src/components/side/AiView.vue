@@ -1,67 +1,25 @@
 <script setup lang="ts">
+import PermissionRow from './PermissionRow.vue'
+import { bulkKeys, permissions, permissionKeys, groupKeys, type Permission, type Mode } from '@shared/permissions'
 import PasswordVault from './PasswordVault.vue'
-import { onUnmounted } from 'vue'
 import AiMark from '../AiMark.vue'
 import { computed, ref, watch } from 'vue'
 import type { AiAction } from '@shared/types'
-import { store, toast, errorMessage, updateSettings } from '../../store'
+import { store, toast, errorMessage } from '../../store'
 import SideHeader from './SideHeader.vue'
 
 const ai = computed(() => store.ai!)
 const tab = computed(() => store.tabs.tabs.find((t) => t.id === store.tabs.activeTabId))
-const warning = ref(false)
-const once = computed(() => ai.value.oneTimeTab !== null)
-watch(
-  () => [ai.value.url, ai.value.fullVault, store.settings?.passwordManagerEnabled].join('|'),
-  () => {
-    warning.value = false
-  }
-)
-const origin = computed(() => {
-  const t = tab.value
-  if (!t || t.isHome || t.incognito) return ''
-  try {
-    const u = new URL(t.url)
-    return /^https?:$/.test(u.protocol) ? u.origin : ''
-  } catch {
-    return ''
-  }
-})
 const busy = ref(false)
-const accounts = ref<{ id: number; username: string; description: string; wildcard: boolean }[]>([])
-const selected = ref(0)
 const copied = ref('')
 watch(() => ai.value.url, () => { copied.value = '' })
-let revision = 0
-async function refresh() {
-  const version = ++revision
-  accounts.value = []
-  selected.value = 0
-  if (!origin.value || !store.settings?.passwordManagerEnabled || ai.value.fullVault) return
-  try {
-    const list = await window.api.invoke('ai.accounts')
-    if (version === revision) {
-      accounts.value = list
-      selected.value = list[0]?.id ?? 0
-    }
-  } catch {
-    if (version === revision) toast('error', '无法访问本机密码箱')
-  }
+async function selectMode(key:Permission|'all',mode:Mode){
+  if (busy.value)return
+  busy.value=true
+  try { store.ai=await window.api.invoke('ai.permission',key,mode) }
+  catch(e){toast('error',errorMessage(e))}
+  finally{busy.value=false}
 }
-watch(
-  () =>
-    [
-      tab.value?.id,
-      tab.value?.url,
-      tab.value?.isLoading,
-      ai.value.url,
-      ai.value.fullVault,
-      store.settings?.passwordManagerEnabled
-    ].join('|'),
-  refresh,
-  { immediate: true }
-)
-onUnmounted(window.api.on('password-changed', refresh))
 async function change(action: AiAction, id = tab.value?.id, value?: number) {
   if (busy.value) return
   busy.value = true
@@ -148,103 +106,28 @@ async function copy(value: string, label: string) {
           <code>GET {{ ai.url }}/api/v1/tools</code>
         </details>
       </section>
-      <section>
+      <section class="permissions" aria-labelledby="permissions-title">
         <div class="line">
-          <h3 class="grow"><i class="fa-solid fa-key"></i> 密码箱</h3>
-          <strong :class="{ danger: ai.fullVault }">{{
-            ai.fullVault ? '完全授权' : ai.vaultOrigin ? '网站已授权' : once ? '已授权一次' : '未授权'
-          }}</strong>
+          <h3 id="permissions-title" class="grow">权限管理</h3>
+          <span class="permission-count">已授权 {{ bulkKeys.filter(k=>ai.permissions[k]==='allow').length }} / {{ bulkKeys.length }}</span>
         </div>
-        <p>AI 只能看到匹配项的描述和序号。密码由本机填入网页，不通过接口返回。</p>
-        <PasswordVault />
-        <template v-if="!store.settings?.passwordManagerEnabled">
-          <button class="btn" @click="updateSettings({passwordManagerEnabled:true})">开启密码管理</button>
-        </template>
-        <template v-else>
-          <button
-            v-if="once || ai.fullVault || ai.vaultOrigin"
-            class="btn btn-danger revoke-vault"
-            :disabled="busy"
-            @click="change('resetVault')"
-          >
-            撤销密码箱授权
-          </button>
-          <p v-if="ai.fullVault" class="danger">
-            允许持续使用所有匹配账号，关闭服务或重启后仍保留授权，直到撤销或关闭密码管理。新增记录也会生效。
-          </p>
-          <template v-else>
-            <p v-if="ai.vaultOrigin">已记住 {{ ai.vaultOrigin }} 的指定账号。重新授权会替换原授权。</p>
-            <strong>安全授权</strong>
-            <p>{{ origin || '请先打开登录网页' }} · 仅指定账号</p>
-            <select v-if="accounts.length" v-model="selected" class="select" aria-label="选择授权账号">
-              <option v-for="a in accounts" :key="a.id" :value="a.id">
-                {{ a.username }} {{ a.description }} {{ a.wildcard ? '（任意域名）' : '' }}
-              </option>
-            </select>
-            <p v-else>当前网站暂无匹配账号。</p>
-            <button
-              class="btn btn-primary site-vault"
-              :disabled="busy || !selected || !!tab?.isLoading"
-              @click="change('siteVault', tab?.id, selected)"
-            >记住此网站和账号</button>
-            <p>允许在此网站反复填充，关闭服务或重启后仍有效。也可以只授权当前页一次。</p>
-            <button
-              class="btn vault"
-              :disabled="busy || !selected || !!tab?.isLoading"
-              @click="change('vault', tab?.id, selected)"
-            >
-              {{ once ? '重新授权一次' : '授权 AI 填充一次' }}
-            </button>
-            <strong>完全授权</strong>
-            <p>所有普通标签页可反复使用符合域名限制的密码，不再逐次确认。</p>
-            <button
-              v-if="!warning"
-              class="btn btn-danger full-vault"
-              :disabled="busy"
-              @click="warning = true"
-            >
-              开启完全授权…
-            </button>
-            <div v-else class="warning" role="alert">
-              <strong>完全授权有账号泄露风险</strong>
-              <p>
-                AI 可以代你登录、提交表单并操作账号。目标网站能读取填入的密码。未限定域名的密码可能被填入任意 HTTPS
-                网站，包括仿冒网站。授权跨重启保留，后续连接的客户端也可使用。请仅授权可信客户端。
-              </p>
-              <div class="line">
-                <button class="btn cancel-full" @click="warning = false">取消</button>
-                <button class="btn btn-danger confirm-full" :disabled="busy" @click="change('fullVault')">
-                  了解风险并完全授权
-                </button>
-              </div>
+        <PermissionRow name="all" :mode="ai.bulkMode" :busy="busy" @select="selectMode('all',$event)" />
+        <section v-for="key in groupKeys" :key="key" class="permission-group" :aria-label="permissions[key].group">
+          <h4><i class="fa-solid" :class="'fa-'+permissions[key].icon" aria-hidden="true"></i>{{ permissions[key].group }}</h4>
+          <PermissionRow v-for="item in permissionKeys.filter(k=>permissions[k].group===permissions[key].group)"
+            :key="item" :name="item" :mode="ai.permissions[item]" :busy="busy" @select="selectMode(item,$event)" />
+          <PasswordVault v-if="key==='vault'" />
+          <template v-if="key==='extensions'">
+            <div v-for="model in store.transcribe.models.filter(m => m.aiDownload)" :key="model.id">
+              {{ model.label }}
+              <progress class="ai-model-progress" :max="model.sizeBytes" :value="model.received"></progress>
             </div>
           </template>
-        </template>
-      </section>
-      <section>
-        <h3>其他授权</h3>
-        <div class="line">
-          <strong class="grow">允许 AI 查看浏览记录</strong>
-          <button class="toggle history-toggle" role="switch" aria-label="允许 AI 查看浏览记录"
-            :aria-checked="ai.historyAllowed" :disabled="busy"
-            @click="change(ai.historyAllowed ? 'denyHistory' : 'allowHistory', 0)">
-            <span></span>
-          </button>
-        </div>
-        <p>{{ ai.historyAllowed ? '已授权' : '未授权' }} · 允许查看和搜索普通浏览记录，包括标题、网址和访问时间。关闭服务或重启后仍保留授权，可随时撤销。</p>
-        <div class="line">
-          <strong class="grow">允许 AI 开启和下载拓展</strong>
-          <button class="toggle extensions-toggle" role="switch" aria-label="允许 AI 开启和下载拓展"
-            :aria-checked="ai.extensionsAllowed" :disabled="busy"
-            @click="change(ai.extensionsAllowed ? 'denyExtensions' : 'allowExtensions', 0)">
-            <span></span>
-          </button>
-        </div>
-        <p>{{ ai.extensionsAllowed ? '已授权' : '未授权' }} · 允许 AI 开启已关闭的原生拓展、下载和切换转写模型。工具、插件暂未开放。下载会占用流量和磁盘空间。授权跨重启保留，撤销后暂停 AI 发起的下载。</p>
-        <div v-for="model in store.transcribe.models.filter(m => m.aiDownload)" :key="model.id">
-          {{ model.label }}
-          <progress class="ai-model-progress" :max="model.sizeBytes" :value="model.received"></progress>
-        </div>
+        </section>
+        <details class="system-limits">
+          <summary>系统限制与未开放功能</summary>
+          <p>全部允许仅覆盖上方列出的权限。系统身份验证、安全提示和设备选择仍需本人操作。网站屏幕共享、后台提取、安装网页应用、支付处理和受保护媒体许可暂未开放。</p>
+        </details>
       </section>
       <details v-if="ai.url && ai.stats">
         <summary>本次控制统计 · {{ ai.stats.calls }} 次调用</summary>
@@ -268,20 +151,6 @@ async function copy(value: string, label: string) {
 <style scoped>
 .token-stats { margin-top:10px; padding:10px; background:var(--panel-head-bg); border-radius:8px; font-size:12px }
 .port-tip {color:var(--accent);font-weight:600}
-.warning {
-  display: grid;
-  gap: 10px;
-  padding: 10px;
-  background: var(--danger-soft);
-  border-radius: 8px;
-}
-.warning strong,
-.danger {
-  color: var(--danger);
-}
-.warning .line {
-  flex-wrap: wrap;
-}
 .ai-view {
   height: 100%;
   background: var(--panel-bg);
@@ -303,6 +172,27 @@ async function copy(value: string, label: string) {
   gap: 10px;
   grid-template-columns: minmax(0, 1fr);
 }
+.permission-count {
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.permission-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 13px 0 3px;
+}
+.permission-group h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--accent);
+}
+.permission-group h4 i { width: 15px; text-align: center; }
 h3,
 p,
 ol {

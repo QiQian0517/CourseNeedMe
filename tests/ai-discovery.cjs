@@ -22,6 +22,7 @@ ${url}，支持 MCP 和 HTTP API。
   const fast=await (await fetch(url+'/api/v1/tools?group=fast',{headers})).json()
   assert(fast.some(t=>t.name==='workflow_fast_response'))
   assert.match(guide.instructions,/workflow_fast_response/)
+  assert.match(guide.instructions,/【密码和登录】[\s\S]*vault_options[\s\S]*passwordInput[\s\S]*requestLogin:true/)
   const client = new Client({ name: 'discovery', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(guide.mcp.url), { requestInit: { headers } }))
   try {

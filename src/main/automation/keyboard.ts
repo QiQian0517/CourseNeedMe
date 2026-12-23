@@ -44,8 +44,14 @@ export class AiKeyboard {
     this.render()
   }
 
+  clipboardShortcut(name:string,keys:string[]) {
+    if(name==='keyboard_up')return ''
+    const all=[...this.held.keys(),...keys.map(normalize)]
+    return ((all.some(k=>k==='Control'||k==='Meta') && all.some(k=>['C','V','X'].includes(k))) ||
+      (all.includes('Shift')&&all.includes('Delete')))?all.join(' + '):''
+  }
   async run(wc: WebContents, name: string, args: Record<string, any>,
-    check: () => void, target: () => Promise<Rectangle | null>) {
+    check: () => void, target: () => Promise<Rectangle | null>,clipboard=false) {
     if (this.owner && this.owner !== wc) this.release()
     if (name === 'keyboard_up') {
       this.release(wc, args.keys)
@@ -55,8 +61,7 @@ export class AiKeyboard {
       .sort((a, b) => Number(modifier.has(b)) - Number(modifier.has(a)))
     const combined = [...this.held.keys(), ...keys]
     if (new Set(combined).size !== combined.length || combined.length > 8) throw Error('按键重复或过多')
-    if ((combined.some(k => k === 'Control' || k === 'Meta') && combined.some(k => ['C','V','X'].includes(k))) ||
-        (combined.includes('Shift') && combined.includes('Delete'))) throw Error('不支持系统剪贴板快捷键')
+    if(!clipboard && this.clipboardShortcut(name,args.keys))throw Error('未授权系统剪贴板快捷键')
     const rect = await target()
     check()
     const tab = this.browser.activeTab!

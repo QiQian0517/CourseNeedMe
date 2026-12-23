@@ -1,8 +1,9 @@
-import { clipboard, Menu, type BrowserWindow, type ContextMenuParams, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { clipboard, type ContextMenuParams, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { kindFromUrl } from '../shared/media'
 import type { ToastLevel } from '../shared/types'
 
 export interface ContextMenuActions {
+  choose: (labels:string[])=>Promise<number>
   canGoBack: boolean
   canGoForward: boolean
   back: () => void
@@ -18,7 +19,6 @@ const separator = (): MenuItemConstructorOptions => ({ type: 'separator' })
 
 /** 页面内的右键菜单。编辑类操作直接调用对应 webContents，避免角色落到别的窗口上。 */
 export function showContextMenu(
-  win: BrowserWindow,
   wc: WebContents,
   params: ContextMenuParams,
   actions: ContextMenuActions
@@ -86,5 +86,8 @@ export function showContextMenu(
     { label: '检查元素', click: () => wc.inspectElement(params.x, params.y) }
   )
 
-  Menu.buildFromTemplate(template).popup({ window: win })
+  const items=template.filter(item=>item.label && item.enabled!==false)
+  void actions.choose(items.map(item=>item.label!)).then(index=>{
+    if (!wc.isDestroyed() && index>=0) (items[index]?.click as (()=>void)|undefined)?.()
+  })
 }

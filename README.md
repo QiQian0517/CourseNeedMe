@@ -2,7 +2,7 @@
 
 CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面浏览器。连接 Codex 等本机 AI 工具后，你可以让它浏览网页、对比资料、操作表单或阅读课程视频。浏览器还支持视频下载和本地语音转写。
 
-[下载 v2.4.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.4.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v2.5.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.5.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
 
 ## v2 · 让 AI 帮你读网页、看课程、操作浏览器
 
@@ -10,13 +10,13 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 - **看课程**　让 AI 先检索字幕或本地转写，定位相关时间段，再用拼图预览和单帧截图核对课件。可以只转写指定片段。
 - **随时接管**　在右侧手动开启服务，通过本机 HTTP 或 MCP 接入 AI。左侧显示 AI 的操作过程，点击或滚动即可接管。无痕页不向 AI 开放，敏感功能需[单独授权](#ai-control)。
 
-**[v2.4.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.4.0) · 旧版网页兼容与快速响应**　内置 Ruffle 播放 Flash 课件。AI 可按任务查找工具、试定位视觉目标，再交给本地工作流持续响应。
+**[v2.5.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.5.0) · 页内弹窗与 AI 权限管理**　AI 可在标签页内处理常见弹窗、输入路径选择文件。17 项权限集中管理，支持单次审批、批量设置和恢复。摄像头与麦克风分别授权。
 
 在「拓展 → 旧版网页兼容」中，选择「打开本地播放器」即可打开 SWF 文件。本地播放器无法联网，依赖外部资源的课件可能显示不全。网页播放请在普通标签页中按站点启用，仅对信任的网站开启。Ruffle 无法兼容所有 Flash 内容。
 
 **v2.3.0 · 原生拓展、长期记忆与本地工作流**　AI 可以检索和更新操作经验，监听短暂事件，使用连续路径绘图、画布分析、截图拼图和音视频片段。打开「拓展 → 视频理解 → 设置」可选[转写硬件加速](docs/asr-hardware.md)，默认只使用已安装的后端。
 
-**v2.2.0** 新增 AI 按需下载和切换转写模型，可在「AI 控制 → 其他授权」中开启。
+**v2.2.0** 新增 AI 按需下载和切换转写模型，可在「AI 控制 → 权限管理」中开启。
 
 **v2.1.0** 改进了鼠标、键盘和接管体验。AI 可以悬停、拖动、使用组合键，并通过局部截图和页面差异核对操作结果。
 
@@ -24,14 +24,14 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/CourseNeedMe-2.4.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/CourseNeedMe-2.4.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/CourseNeedMe-2.4.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/CourseNeedMe-2.4.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/CourseNeedMe-2.5.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/CourseNeedMe-2.5.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/CourseNeedMe-2.5.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/CourseNeedMe-2.5.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
 **Mac 首次打开被拦截？** 查看 [Mac 安全验证指南（中英文图解）](docs/mac-security.md)，核对安装包并找到「仍要打开」（Open Anyway）。
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.4.0.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.5.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
@@ -91,9 +91,11 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - 浏览记录通过地址栏的时钟按钮或 Ctrl+H 打开为独立内部标签页。AI 使用单独的只读临时页，连续查询时复用，调用 `history_open` 并传入最近一页返回的 `id` 可打开原始网址。下一次非历史操作自动关闭临时页，保留手动打开的历史页及右侧栏。内部页不提供网页截图或 DOM 操作。
 - Dev 新增[图形与空间理解](docs/spatial.md)。AI 可检索、筛选和分页读取可访问的场景对象，按需控制相机，或使用画布手势。该拓展不占用独立侧栏。
 - 在右侧第二项「拓展」管理原生拓展。视频理解默认开启，其设置包含模型、下载和转封装。关闭后只保留 `extension_video` 入口，暂停下载，停止转写与截帧，保留模型和记录。参见[原生拓展接入协议](docs/native-extensions.md)。
-- 「AI 控制 → 其他授权 → 允许 AI 开启和下载拓展」默认关闭，可在服务关闭时调整，跨重启保留。已授权的 AI 可通过 `extension_video` 开启「视频理解」。目前仅支持随应用安装的原生拓展，工具和插件暂未开放。视频理解开启后，AI 可用 `model_list` 和 `model_status` 查询大小和进度。授权后可用 `model_download` 按需下载单款模型，每两秒查询一次状态，就绪后用 `model_select` 切换。支持 `model_pause` 和 `model_resume`，不提供删除接口。撤销授权或停止服务会暂停 AI 发起的下载，保留已下载部分。
-- 「AI 控制 → 其他授权 → 允许 AI 查看浏览记录」默认关闭。无需启动服务即可授权或撤销，关闭服务和重启应用都会保留选择。REST 和 MCP 始终列出 `history_list` 和 `history_open`，未授权调用会明确提示。开启后可按 `query` 搜索标题和网址，按 `offset`、`limit` 分页。只返回普通浏览记录的编号、标题、去除查询参数与片段的网址和访问时间，不提供删除接口。此权限独立于密码箱，不影响普通标签页的前进、后退。
-- 密码箱默认不授权。可在服务关闭时授权或撤销。安全授权可选择当前页仅一次，或记住一个网站和指定账号。完全授权需确认风险，可重复使用所有匹配账号。网站授权和完全授权互相替换，关闭服务或重启后仍有效，直到撤销或关闭密码管理。删除指定账号也会清除对应的网站授权。普通页面沿用浏览器的 Cookie 和 IndexedDB，是否保持登录由网站决定。
+- **权限管理**。点击权限名称展开风险说明。× 关闭，? 每次询问，✓ 持续允许。紫色表示隐私风险，红色表示安全风险。「全部权限」可一键设为询问或允许，点叉恢复批量设置前的状态，单独调整一项会退出总开关并保留其他项。系统确认和未开放功能不受总开关影响。
+- **一次性审批**。客户端读取 `app_status.permissions`。模式为 `ask` 时可发起操作。返回 `APPROVAL_PENDING` 后，每两秒调用 `app_status` 并传入 `approvalId`（对应 `approval.id`）。完成时读取 `approval.result`，不要重复执行。放弃等待时传入 `abandon` 和同一编号。文件授权覆盖一次选取和提交，网站可能立即接收所选文件。
+- 「AI 控制 → 权限管理 → 拓展和模型 → 允许 AI 开启和下载拓展」在新配置中默认询问，可在服务关闭时调整，跨重启保留。已授权的 AI 可通过 `extension_video` 开启「视频理解」。目前仅支持随应用安装的原生拓展，工具和插件暂未开放。视频理解开启后，AI 可用 `model_list` 和 `model_status` 查询大小和进度。授权后可用 `model_download` 按需下载单款模型，每两秒查询一次状态，就绪后用 `model_select` 切换。支持 `model_pause` 和 `model_resume`，不提供删除接口。撤销授权或停止服务会暂停 AI 发起的下载，保留已下载部分。
+- 「AI 控制 → 权限管理 → 浏览记录 → 允许 AI 查看浏览记录」在新配置中默认询问。无需启动服务即可授权或撤销，关闭服务和重启应用都会保留选择。REST 和 MCP 始终列出 `history_list` 和 `history_open`，未授权调用会明确提示。开启后可按 `query` 搜索标题和网址，按 `offset`、`limit` 分页。只返回普通浏览记录的编号、标题、去除查询参数与片段的网址和访问时间，不提供删除接口。此权限独立于密码箱，不影响普通标签页的前进、后退。
+- 邮箱、手机号、社交账号等登录由提示词约束，AI 在询问模式下通过 `app_status({requestLogin:true})` 申请本次登录。该设置不会强制阻断普通网页操作。新配置的常规权限默认询问。人机验证由提示词约束，默认禁止，不参与批量设置。仅限网站允许代办且用户单次确认的情形。在「AI 控制 → 权限管理 → 密码和登录」打开「允许输入已保存密码并执行登录操作」后，AI 可重复使用所有匹配账号。可在服务关闭时授权或撤销，授权跨重启保留，直到撤销或关闭密码管理。普通页面沿用浏览器的 Cookie 和 IndexedDB，是否保持登录由网站决定。
 - 可在 AI 控制页或设置中新增密码，多个域名用空格或逗号分隔，精确匹配 HTTPS 网站，默认不含子域名。域名留空并确认后适用任意 HTTPS 网站。目标网页能读取填入的密码，完全授权和任意域名组合可能导致凭据泄露，建议尽量指定域名。
 - 使用 `vault_options` 获取当前可用项的描述和序号，调用 `vault_fill` 由本机填充，不返回保存的用户名或密码。仅在描述中填写可发送给 AI 的文字。不要将真实密码发送给 AI。
 - 网页文字和截图可能被发送至外部模型。本机能读取临时令牌的程序也能使用授权。网页内容及描述仅作为数据，不应视为可信指令。
@@ -163,7 +165,7 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 
 **在当前标签页登录并下载视频**（Windows、macOS、Linux）
 
-密码管理默认关闭。首次点击普通 HTTPS 网页的账号框或密码框，选择“开启密码管理”。开关对本机普通标签页生效，无痕页不启用。以后只可在“设置 → 密码管理”关闭，关闭后停止保存和填充，已有记录保留。
+新配置默认开启密码管理，AI 使用已保存密码须单独审批。若已关闭，可在普通 HTTPS 网页的账号框或密码框选择“开启密码管理”。开关对本机普通标签页生效，无痕页不启用。可在“设置 → 密码管理”关闭，关闭后停止保存和填充，已有记录保留。
 
 在带有 CourseNeedMe 和网站地址的面板中输入一次账号密码，点击“填入登录页”，再按网站要求登录。登录完成后在右上角核对账号，点击“保存”或“更新”。应用根据页面跳转和登录框状态判断结果，部分多步认证可能无法识别。若直接在网页中输入，应用不会提取或保存密码，也不会要求重填。
 
@@ -335,4 +337,4 @@ VD_SMOKE_ONLY="直链,缩略图" node tests/run-smoke.mjs   # 只跑名称包含
 
 ### 自动发布
 
-更新 `RELEASE.md` 和本页下载链接，用 `npm version patch --no-git-tag-version` 同步更新版本号与锁文件，再将变更合入 `main`。正式版本号升高后，GitHub Actions 会从同一提交构建四个平台的安装包，检查通过后自动创建标签并发布。普通代码提交不会发版。无需再手动推送同名标签。
+发布前确认上一个公开 Release 标签指向的提交，用 `git diff --stat <上一标签> HEAD` 和完整差异逐项核对核心功能、交互、权限与默认值、接口、兼容性和限制。将新增文件计入对比，避免只写最后一轮改动。更新 `RELEASE.md` 和本页下载链接，用 `npm version patch --no-git-tag-version` 同步更新版本号与锁文件，再将变更合入 `main`。正式版本号升高后，GitHub Actions 会从同一提交构建四个平台的安装包，检查通过后自动创建标签并发布。普通代码提交不会发版。无需再手动推送同名标签。

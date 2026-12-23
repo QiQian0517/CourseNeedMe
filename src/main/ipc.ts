@@ -87,8 +87,8 @@ export function registerIpc(deps: IpcDeps): Automation {
     },
     'learning.request': (_, name, args) => ai.learningRequest(name, args, true),
     'ai.state': () => ai.state(),
+    'ai.permission': (_,key,mode) => ai.permission(key,mode),
     'ai.change': (_, action, id, value) => ai.change(action, id, value),
-    'ai.accounts': () => ai.accounts(),
     'password.prepare': (_event, origin, username, password) => passwords.save(origin, username, password, true),
     'browser.nativeMode': () => nativeMode(),
     'browser.openNative': (_event, id, origin) => openNative(browser, id, origin),
@@ -99,7 +99,7 @@ export function registerIpc(deps: IpcDeps): Automation {
     'password.add': (_, record) => passwords.add(record),
     'password.remove': (_event, id) => {
       passwords.remove(id)
-      ai.accountRemoved(id)
+      ai.accountRemoved()
     },
     'password.save': (_event, origin, username, password) => passwords.save(origin, username, password),
     'app.checkUpdate': () => checkUpdate(app.getVersion(), net.fetch.bind(net)),
