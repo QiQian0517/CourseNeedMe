@@ -279,7 +279,7 @@ async function importFile() {
 </script>
 <template>
   <section class="learn scroll-y">
-    <SideHeader title="学习与记忆" subtitle="自我学习和长期记忆 · 本机保存">
+    <SideHeader title="快速响应与记忆" subtitle="本地执行工作流 · 跨重启保留经验">
       <button v-if="extensionSettings === 'learning'" @click="emit('back')">返回拓展</button>
       <button v-else @click="refresh">刷新</button>
     </SideHeader>

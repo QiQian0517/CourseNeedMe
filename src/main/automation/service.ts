@@ -132,6 +132,22 @@ export class Automation {
     return this.library??=new LearningLibrary(join(app.getPath('userData'),'learning'))
   }
   learningRequest(name:string,args:Record<string,any>,local=false):any{
+    if(name==='workflow_fast_response'){
+      const a=args
+      const options={
+        next:'先 memory_find({tab})。在计时开始前准备流程。无需翻阅模板，传 region、color、action 可直接生成定义。workflow_validate({tab,definition}) 只校验不执行，valid=true 再 workflow_run({tab,definition})。workflow_status({runId}) 和 workflow_result({runId}) 不带 tab。超时先核对画面与条件，不要复用过期坐标。验证后 memory_save 记经验，workflow_save 保存可复用定义。',
+        visual:'单个可区分色块：传 region:{x,y,width,height,unit:百分比用percent或像素用px},color:#RRGGBB，默认 observe。只在确认命中唯一且授权点击时指定 action=click。返回定义只监听一次。多个同色物体不能点击平均中心，按候选区分开监听。mode=locate 可同帧试测多个颜色，查看匹配像素、区域占比和视口中心，不会执行点击。',
+        more:'DOM 出现查 workflow_help({template:"builtin-1"})，颜色监听 builtin-4，表格 builtin-5。重复任务用有界 while，先监听再触发，设置超时与退出条件。'
+      }
+      if(!a.region || !a.color)return options
+      const watch={id:'target',source:'color',region:a.region,color:a.color,tolerance:a.tolerance,
+        threshold:a.threshold,once:true,fps:30}
+      const steps:any[]=[{op:'wait',watch:'target',timeoutMs:10000,as:'hit'}]
+      if(a.action==='click')steps.push({op:'call',tool:'mouse_click',args:{
+        x:{ref:'hit.viewportCenter.x'},y:{ref:'hit.viewportCenter.y'}}})
+      steps.push({op:'return',value:{ref:'hit.viewportCenter'}})
+      return {...options,definition:{schemaVersion:1,limits:{timeoutMs:12000,maxActions:1},watch:[watch],steps}}
+    }
     if(name==='workflow_help'){
       if(args.template)return templates.find(t=>t.id===args.template)??{error:'模板不存在'}
       return {templates:templates.map(({id,title,when})=>({id,title,when})),sources,
@@ -739,7 +755,7 @@ export class Automation {
   private async run(name: string, a: Record<string, any>) {
     if(name==='session_stats') return this.usage.report()
     if (this.pauseReason && name === 'app_status') return this.operation(name, a)
-    const read = spatialRead(name,a) || (extensions.some(e => entryName(e.id) === name) && a.action !== 'enable') || ['workflow_help','memory_find','memory_get','workflow_find','workflow_get','workflow_status','workflow_result','record_status','record_result','image_sheet','image_get','app_status', 'model_list', 'model_status', 'browser_tabs', 'browser_wait', 'browser_screenshot',
+    const read = spatialRead(name,a) || (extensions.some(e => entryName(e.id) === name) && a.action !== 'enable') || ['workflow_fast_response','workflow_help','memory_find','memory_get','workflow_find','workflow_get','workflow_status','workflow_result','record_status','record_result','image_sheet','image_get','app_status', 'model_list', 'model_status', 'browser_tabs', 'browser_wait', 'browser_screenshot',
       'browser_screenshot_region','page_checkpoint','page_locate','page_hit_test','page_assert','page_ready','page_diff',
       'tabs_find', 'page_text', 'page_snapshot', 'page_find', 'page_select', 'page_markdown',
       'page_links', 'page_images', 'page_tables', 'video_list', 'task_status', 'task_result','clip_status',
@@ -748,7 +764,16 @@ export class Automation {
     if (this.pauseReason && name === 'history_list' && this.historyAllowed)
       return this.browser.history.forAI(a.query, a.offset, a.limit)
     if (!read && this.pauseReason) this.execution.run(this.revision, () => this.guard())
-    if(['workflow_status','workflow_cancel','workflow_result'].includes(name)&&this.visible(name))return this.workflows.read(name,a,this.browser.window!.webContents)
+    if(['workflow_status','workflow_cancel','workflow_result'].includes(name)&&this.visible(name)){
+      const result=await this.workflows.read(name,a,this.browser.window!.webContents)
+      if(name==='workflow_result' && !this.pauseReason && !a.compact && !a.artifact && !a.eventId &&
+          result.done && this.learning.config().autoLearn && ['completed','failed','timed_out'].includes(result.state)) {
+        return {...result,learningHint:result.state==='completed'
+          ? '执行结束不代表目标达成。核实页面结果后，若有新经验，结束前用 memory_find 查重，再 memory_save({body:适用场景、有效做法、踩坑与验证结果})，验证可复用的流程用 workflow_save 保存。'
+          : '检查失败原因。可复现的坑用 memory_find 查重，再 memory_save 记录条件和纠正方法，不保存隐私或临时句柄。'}
+      }
+      return result
+    }
     if(this.workflows.active?.plan.writes&&!read&&!name.startsWith('workflow_'))throw Error('WORKFLOW_BUSY')
     if (this.busy) throw Error('请等待上次调用完成')
     if (!read && name!=='canvas_gesture' && !name.startsWith('mouse_') && !name.startsWith('keyboard_')) {
@@ -878,6 +903,12 @@ export class Automation {
       return result
     }
     return {check,dom,pending:()=>pending(wc.session,wc.id),
+      keepActive:()=>{
+        check()
+        const previous=wc.getBackgroundThrottling()
+        if(previous)wc.setBackgroundThrottling(false)
+        return ()=>{if(previous&&!wc.isDestroyed())wc.setBackgroundThrottling(true)}
+      },
       repaint:()=>{check();wc.invalidate()},
       subscribe:listener=>{
         check()

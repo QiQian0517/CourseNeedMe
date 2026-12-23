@@ -96,7 +96,7 @@ export function compile(
     if (!visible(name)) missing.add(ownerOfTool(name)?.id ?? name)
   }
   for (const name of d.requires ?? []) requireTool(name)
-  if ((d.buffers?.length ?? 0) > 4 || (d.watch?.length ?? 0) > 32) throw Error('监听器数量超限')
+  if ((d.watch ?? []).filter((w: Obj) => !['color','change'].includes(w.source)).length > 32) throw Error('监听器数量超限')
   let bytes = 0,
     media = 0
   for (const b of d.buffers ?? []) {
@@ -282,7 +282,6 @@ export function compile(
     watches.add(w.id)
     walk(w.onMatch ?? [], false, true)
   }
-  if ((d.watch ?? []).filter((w: Obj) => ['color', 'change'].includes(w.source)).length > 4) throw Error('视觉条件过多')
   walk(d.steps)
   walk(d.onError ?? [])
   for (const s of d.steps) if (s.since && !ids.has(s.since.split('.')[0])) throw Error('无效的等待起点')

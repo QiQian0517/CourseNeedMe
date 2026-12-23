@@ -12,7 +12,7 @@ const search = {
   category: text.max(120).optional(),
   tags: z.array(text.max(60)).max(30).optional(),
   kind: kind.optional(),
-  scope: text.max(256).optional(),
+  scope: text.max(256).describe('仅填网站域名或 global。适用场景文字写到 when，勿写入 scope。').optional(),
   status: z.enum(['active', 'archived', 'trash', 'all', 'draft']).default('active'),
 }
 const get = {
@@ -60,12 +60,26 @@ const start = {
 const runId = { runId: id, compact: z.boolean().optional() }
 export function learningTools<T>(tool: (description: string, shape: z.ZodRawShape) => T) {
   return {
+    workflow_fast_response: tool('快速响应入口。限时、重复、目标消失或第一次来不及时立即调用。空参数看本地方案，传 region 和 color 生成工作流，只生成不点击。', {
+      region: z.object({
+        x:z.number().nonnegative(), y:z.number().nonnegative(),
+        width:z.number().positive(), height:z.number().positive(),
+        unit:z.enum(['px','percent']).default('px')
+      }).strict().refine(r=> {
+        const max=r.unit==='percent'?100:100000
+        return r.width>=0.001 && r.height>=0.001 && r.x+r.width<=max && r.y+r.height<=max
+      }).optional(),
+      color:z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      tolerance:z.number().int().min(0).max(100).default(16),
+      threshold:z.number().min(0.000001).max(1).default(0.01),
+      action:z.enum(['observe','click']).default('observe'),
+    }),
     memory_find: tool(
       '任务前先查经验与流程。按关键词、分类、标签或当前普通 tab 匹配，默认返回 3 条简卡。纯记忆可独立使用。',
       search,
     ),
     memory_get: tool('按 id 读取 Markdown，section 按标题读取。part=history 查看版本。', get),
-    memory_save: tool('单独保存可复用经验，只需 body。不得记录密码、令牌或隐私材料。修改须 id 和 expectedRevision。', {
+    memory_save: tool('验证有效或复现踩坑后主动记忆，写明条件、做法与证据。只需 body。不得记录密码、令牌或隐私材料。修改须 id 和 expectedRevision。', {
       ...meta,
       body: text.max(250000),
     }),
@@ -83,20 +97,20 @@ export function learningTools<T>(tool: (description: string, shape: z.ZodRawShap
     }),
     workflow_manage: tool('分类、收藏、归档、回收或回滚工作流。', manage),
     workflow_validate: tool(
-      '预检工作流。definition={schemaVersion:1,steps:[{op:"return",fields:[]}]}。传 mode=locate 只读试定位。',
+      '只预检，不执行。valid=true 后用 workflow_run 执行。definition={schemaVersion:1,steps:[{op:"return",fields:[]}]}。传 mode=locate 只读试定位。',
       { ...start, mode: z.enum(['static', 'locate']).default('static') },
     ),
-    workflow_run: tool('运行已保存的 id 或临时 definition，先监听再操作。返回 runId；依靠 workflow_status 查询。', {
+    workflow_run: tool('快速响应：本地执行已校验的 id 或临时 definition，先监听再操作。返回 runId；依靠 workflow_status 查询。', {
       ...start,
       compact: z.boolean().optional(),
       requestId: text.max(120).optional(),
     }),
-    workflow_status: tool('获取运行状态与增量事件。等待不占用操作队列。', {
+    workflow_status: tool('传 runId，不带 tab。用 waitMs=1000 等待完成，afterSeq 取增量。不要高频空轮询。', {
       ...runId,
       afterSeq: z.number().int().min(0).optional(),
-      waitMs: z.number().int().min(0).max(10000).default(0),
+      waitMs: z.number().int().min(0).max(10000).optional(),
     }),
-    workflow_result: tool('默认只取摘要。artifact=sheet 看证据拼图，frame 按 index 取帧，media 取临时片段。', {
+    workflow_result: tool('传 runId，不带 tab。默认只取摘要。artifact=sheet 看证据拼图，frame 按 index 取帧，media 取临时片段。', {
       ...runId,
       ...page,
       fields: z.array(text).max(50).optional(),

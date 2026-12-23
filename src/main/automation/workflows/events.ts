@@ -4,6 +4,7 @@ import { Evidence, measure, part } from './visual'
 import { test, period, type Obj } from './logic'
 export interface Host {
   check: () => void
+  keepActive?: () => () => void
   dom: (op: string, args: any, frame?: number) => Promise<any>
   subscribe: (listener: (image: NativeImage) => void) => () => void
   repaint: () => void
@@ -15,6 +16,72 @@ export interface Host {
   release: () => void
   media: (cmd: string, args: Obj) => Promise<any>
 }
+// Anonymous watches with the same sampling geometry share a crop and bitmap.
+// Explicit evidence buffers retain independent histories and names.
+function visualPlan(d: Obj) {
+  const buffers: Obj[] = [...(d.buffers ?? [])]
+  const watches: Obj[] = (d.watch ?? []).map((w:Obj)=>({...w}))
+  const groups = new Map<string,Obj[]>()
+  const shared = new Map<string,string>()
+  for(const w of watches) {
+    if(w.source!=='color' && w.source!=='change') continue
+    if(!w.buffer) {
+      const source={region:w.region,canvasId:w.canvasId,target:w.target,preMs:0,fps:w.fps??12,exact:!!w.exact}
+      const key=JSON.stringify(source)
+      w.buffer=shared.get(key) ?? '@'+w.id
+      if(!shared.has(key)) {
+        shared.set(key,w.buffer)
+        buffers.push({...source,id:w.buffer})
+      }
+    }
+    const group=groups.get(w.buffer) ?? []
+    group.push(w)
+    groups.set(w.buffer,group)
+  }
+  return {buffers,watches,groups}
+}
+
+function sampleLimit(b:Obj) {
+  const frames=Math.max(1,Math.ceil((b.preMs??500)*(b.fps??10)/1000)+1)
+  const maxSide=Math.max(1,Math.floor(Math.sqrt((b.maxBytes??33554432)/4/frames)))
+  return b.exact ? Infinity : Math.min(b.width??640,maxSide,1920)
+}
+
+function viewportCenter(center:{x:number,y:number}|null|undefined,region:Obj,width:number,height:number) {
+  return center ? {x:region.x+center.x*region.width/width,y:region.y+center.y*region.height/height} : undefined
+}
+
+export async function locateVisual(d:Obj,host:Host) {
+  const {buffers,watches,groups}=visualPlan(d)
+  if(!groups.size)return []
+  const sources=buffers.filter(b=>groups.has(b.id))
+  const areas=await Promise.all(sources.map(b=>host.area(b)))
+  const {image,viewport}=await host.screenshot()
+  const rows=new Map<string,Obj>()
+  let lastYield=performance.now()
+  for(const [i,b] of sources.entries()){
+    host.check()
+    const piece=part(image,viewport,areas[i],sampleLimit(b))
+    const {width,height}=piece.image.getSize()
+    const pixels=piece.image.toBitmap({scaleFactor:1})
+    if(pixels.length!==width*height*4) throw Error('画面采样尺寸异常')
+    for(const w of groups.get(b.id)!){
+      if(performance.now()-lastYield>10){
+        await delay(0)
+        host.check()
+        lastYield=performance.now()
+      }
+      const m=measure(pixels,width,height,w)
+      const threshold=w.threshold??0.05
+      const matched=m.ratio==null||m.baseline ? null : w.below ? m.ratio<=threshold : m.ratio>=threshold
+      rows.set(w.id,{id:w.id,source:w.source,region:piece.region,width,height,matched,
+        ...(m.baseline?{baseline:true}:{pixels:m.pixels,total:m.total,ratio:m.ratio,
+          viewportCenter:viewportCenter(m.center,piece.region,width,height)})})
+    }
+  }
+  return watches.filter(w=>rows.has(w.id)).map(w=>rows.get(w.id)!)
+}
+
 export class Listeners {
   data = new Map<string, Obj>()
   frames = new Set<number>()
@@ -27,6 +94,10 @@ export class Listeners {
   error?: Error
   private off?: () => void
   private incoming: { image: NativeImage; time: number }[] = []
+  private dependents=new Map<string,Obj[]>()
+  private groups: Map<string,Obj[]>
+  private sizes=new Map<string,number>()
+  private sampledBytes=0
   buffers: Obj[]
   watches: Obj[]
   constructor(
@@ -38,22 +109,17 @@ export class Listeners {
     private accept: (watch: Obj, event: Obj) => void,
     private abort: (e: Error) => void,
   ) {
-    this.buffers = [...(d.buffers ?? [])]
-    this.watches = (d.watch ?? []).map((w: Obj) => ({ ...w }))
+    const plan=visualPlan(d)
+    this.buffers=plan.buffers
+    this.watches=plan.watches
+    this.groups=plan.groups
     for (const w of this.watches) {
       w.since ??= d.steps.find((s: Obj) => s.op === 'wait' && s.watch === w.id && s.since)?.since
       if (w.source.startsWith('dom.') || w.source === 'media') this.frames.add(w.frame ?? -1)
-      if (['color', 'change'].includes(w.source) && !w.buffer) {
-        w.buffer = '@' + w.id
-        this.buffers.push({
-          id: w.buffer,
-          region: w.region,
-          canvasId: w.canvasId,
-          target: w.target,
-          preMs: 0,
-          fps: w.fps ?? 12,
-          exact: w.exact,
-        })
+      for(const source of new Set<string>(w.watches??[])){
+        const targets=this.dependents.get(source)??[]
+        targets.push(w)
+        this.dependents.set(source,targets)
       }
       this.queues.set(w.id, [])
       this.data.set(w.id, { fires: 0, last: -Infinity, previous: false, streak: 0, active: false })
@@ -67,7 +133,10 @@ export class Listeners {
     if (this.closed) throw Error('INTERRUPTED')
     this.host.check()
   }
+  private restoreThrottle?: () => void
   async arm() {
+    this.assert()
+    if(this.frames.size || this.buffers.length)this.restoreThrottle=this.host.keepActive?.()
     for (const frame of this.frames) {
       const start = this.now()
       const stamp = await this.host.dom(
@@ -117,6 +186,8 @@ export class Listeners {
   close() {
     if (this.closed) return
     this.closed = true
+    this.restoreThrottle?.()
+    this.restoreThrottle=undefined
     try {
       this.off?.()
     } catch {
@@ -155,8 +226,7 @@ export class Listeners {
     }
     queue.push(e)
     this.accept(w, e)
-    for (const group of this.watches) {
-      if (!group.watches?.includes(w.id)) continue
+    for (const group of this.dependents.get(w.id)??[]) {
       const gs = this.state(group.id)
       if (group.source === 'absence') {
         gs.next = t + (group.windowMs ?? 500)
@@ -271,6 +341,7 @@ export class Listeners {
       s.active = false
       s.start = undefined
     }
+    if (s.fires >= (w.once ? 1 : (w.maxFires ?? 100))) return
     const result = measure(bitmap, width, height, w, s.base)
     if (
       !s.base ||
@@ -292,12 +363,7 @@ export class Listeners {
     s.start ??= f.timeMs
     if (s.streak < (w.consecutive ?? 1) || f.timeMs - s.start < (w.stableMs ?? 0)) return
     if (!s.active || w.edge === 'level') {
-      const center = result.center
-        ? {
-            x: f.region.x + (result.center.x * f.region.width) / width,
-            y: f.region.y + (result.center.y * f.region.height) / height,
-          }
-        : undefined
+      const center=viewportCenter(result.center,f.region,width,height)
       this.push(w, {
         ...result,
         timeMs: f.timeMs,
@@ -317,7 +383,7 @@ export class Listeners {
     const due = this.buffers.filter(
       (b) =>
         (this.next.get(b.id) ?? 0) <= this.now() ||
-        (presented && this.watches.some((w) => w.buffer === b.id && ['color', 'change'].includes(w.source))),
+        (presented && this.groups.has(b.id)),
     )
     if (!due.length) return
     const areas = await Promise.all(due.map((b) => this.host.area(b)))
@@ -332,25 +398,36 @@ export class Listeners {
     if (!initial) this.stats.maxGapMs = Math.max(this.stats.maxGapMs, time - this.last)
     this.stats.samples++
     this.last = time
+    let lastYield=performance.now()
     for (const [i, b] of due.entries()) {
       const interval = 1000 / (b.fps ?? 10),
         planned = this.next.get(b.id) ?? time
       if (time >= planned) this.next.set(b.id, period(planned, interval, time))
       this.stats.missedTicks += Math.max(0, Math.floor((time - planned) / interval))
-      const plannedFrames = Math.max(1, Math.ceil((b.preMs ?? 500) / interval) + 1)
-      const maxSide = Math.max(1, Math.floor(Math.sqrt((b.maxBytes ?? 33554432) / 4 / plannedFrames)))
-      const limit = b.exact ? Infinity : Math.min(b.width ?? 640, maxSide, 1920)
+      const limit=sampleLimit(b)
       const piece = part(image, viewport, areas[i], limit)
       const size = piece.image.getSize()
+      // Charge actual frame bytes once per source, not once per color.
+      const bytes=size.width*size.height*4
+      this.sampledBytes+=bytes-(this.sizes.get(b.id)??0)
+      if(this.sampledBytes>128*1024*1024) throw Error('BUFFER_OVERFLOW')
+      this.sizes.set(b.id,bytes)
       this.stats.regions[b.id] = {
         width: size.width,
         height: size.height,
-        scaledForBudget: !b.exact && maxSide < (b.width ?? 640),
+        scaledForBudget: !b.exact && limit < (b.width ?? 640),
         presentation: !!this.off,
       }
       const f = this.evidence.add(b, piece.image, piece.region, time)
       try {
-        for (const w of this.watches) if (w.buffer === b.id && ['change', 'color'].includes(w.source)) this.evaluate(w, f)
+        for (const w of this.groups.get(b.id) ?? []) {
+          if(performance.now()-lastYield>10) {
+            await delay(0)
+            this.assert()
+            lastYield=performance.now()
+          }
+          this.evaluate(w,f)
+        }
       } finally {
         this.bitmapCache.delete(f)
       }

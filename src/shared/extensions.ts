@@ -37,9 +37,9 @@ export const extensions = [{
   description: '供 AI 读取画布、查询和选择三维对象、测量距离与调整视角。实际能力取决于网页查看器。',
   panels: [], toolPrefixes: ['canvas_', 'camera_', 'scene_'], ipcPrefixes: [], settings: []
 }, {
-  id:'learning', name:'自我学习和长期记忆', icon:'fa-book-open', apiVersion:1,
-  description:'独立保存技巧、偏好和踩坑记录，管理可复用的工作流。记忆与版本保存在本机，关闭后保留。',
-  panels:[{id:'learning',icon:'fa-book-open',label:'学习与记忆'}],
+  id:'learning', name:'快速响应、自我学习和长期记忆', icon:'fa-book-open', apiVersion:1,
+  description:'在本地监听事件并快速执行工作流，保存技巧、偏好和踩坑记录。记忆与版本保存在本机，关闭后保留。',
+  panels:[{id:'learning',icon:'fa-book-open',label:'响应与记忆'}],
   toolPrefixes:['memory_','workflow_'],ipcPrefixes:['learning.'],settings:[]
 }, {
   id: 'classic', name: '旧版网页兼容', apiVersion: 1, icon: 'fa-internet-explorer',

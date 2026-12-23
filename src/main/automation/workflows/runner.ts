@@ -5,7 +5,7 @@ import { spatialCompute } from '../spatialCompute'
 import { checkType, clean, extract, resolve, test, valueAt, type Obj } from './logic'
 import { compile, bound, reads } from './compiler'
 import { Evidence, part } from './visual'
-import { Listeners, type Host } from './events'
+import { Listeners, locateVisual, type Host } from './events'
 import type { LearningLibrary } from './library'
 
 function code(e: unknown) {
@@ -461,6 +461,7 @@ export class Run {
 export class Runtime {
   active?: Run
   private jobs = new Map<string, Run>()
+  private polls = new WeakMap<Run,{at:number;seq:number;state:string}>()
   private requests = new Map<string, { hash: string; id: string }>()
   clear(tab?: number) {
     for (const [id, r] of this.jobs)
@@ -498,8 +499,15 @@ export class Runtime {
         }
       return data
     }
-    const until = performance.now() + (a.waitMs ?? 0)
-    while (!r.done && (a.afterSeq === undefined || r.seq <= a.afterSeq) && performance.now() < until) await delay(20)
+    // First poll and explicit waitMs:0 are immediate. Coalesce tight unchanged polls.
+    const now=performance.now(), prev=this.polls.get(r)
+    const repeat=a.waitMs===undefined && prev && now-prev.at<300 &&
+      prev.seq===r.seq && prev.state===r.state
+    const until=now+(a.waitMs??(repeat?750:0))
+    const since=a.afterSeq??(repeat?r.seq:undefined)
+    while (!r.done && (since===undefined || r.seq<=since) &&
+           (!repeat || r.state===prev.state) && performance.now()<until) await delay(20)
+    if(name==='workflow_status')this.polls.set(r,{at:performance.now(),seq:r.seq,state:r.state})
     if (!this.jobs.has(r.id)) throw Error('工作流已失效')
     return a.compact
       ? { done: r.done, state: r.state, armed: r.armed, seq: r.seq, error: r.error }
@@ -537,7 +545,8 @@ export class Runtime {
         a.mode === 'locate'
           ? await Promise.all(targets.map(async (w: Obj) => (await host.dom('locate', [w], w.frame))[0]))
           : undefined
-      return { ...plan, located }
+      const visual=a.mode==='locate' && plan.valid ? await locateVisual(d,host) : []
+      return visual.length ? {...plan,located,visual} : {...plan,located}
     }
     if (!plan.valid) throw Error('EXTENSION_DISABLED')
     if (this.active) throw Error('WORKFLOW_BUSY')

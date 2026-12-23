@@ -2,7 +2,7 @@
 
 CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面浏览器。连接 Codex 等本机 AI 工具后，你可以让它浏览网页、对比资料、操作表单或阅读课程视频。浏览器还支持视频下载和本地语音转写。
 
-[下载 v2.3.1](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.3.1) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v2.4.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.4.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
 
 ## v2 · 让 AI 帮你读网页、看课程、操作浏览器
 
@@ -10,7 +10,9 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 - **看课程**　让 AI 先检索字幕或本地转写，定位相关时间段，再用拼图预览和单帧截图核对课件。可以只转写指定片段。
 - **随时接管**　在右侧手动开启服务，通过本机 HTTP 或 MCP 接入 AI。左侧显示 AI 的操作过程，点击或滚动即可接管。无痕页不向 AI 开放，敏感功能需[单独授权](#ai-control)。
 
-**[v2.3.1](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.3.1) · 工作流兼容性修复**　改进 macOS 广色域屏幕的颜色监听，校正预录片段计时。
+**[v2.4.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.4.0) · 旧版网页兼容与快速响应**　内置 Ruffle 播放 Flash 课件。AI 可按任务查找工具、试定位视觉目标，再交给本地工作流持续响应。
+
+在「拓展 → 旧版网页兼容」中，选择「打开本地播放器」即可打开 SWF 文件。本地播放器无法联网，依赖外部资源的课件可能显示不全。网页播放请在普通标签页中按站点启用，仅对信任的网站开启。Ruffle 无法兼容所有 Flash 内容。
 
 **v2.3.0 · 原生拓展、长期记忆与本地工作流**　AI 可以检索和更新操作经验，监听短暂事件，使用连续路径绘图、画布分析、截图拼图和音视频片段。打开「拓展 → 视频理解 → 设置」可选[转写硬件加速](docs/asr-hardware.md)，默认只使用已安装的后端。
 
@@ -22,14 +24,14 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/CourseNeedMe-2.3.1-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/CourseNeedMe-2.3.1-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/CourseNeedMe-2.3.1-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/CourseNeedMe-2.3.1-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/CourseNeedMe-2.4.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/CourseNeedMe-2.4.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/CourseNeedMe-2.4.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/CourseNeedMe-2.4.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
 **Mac 首次打开被拦截？** 查看 [Mac 安全验证指南（中英文图解）](docs/mac-security.md)，核对安装包并找到「仍要打开」（Open Anyway）。
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.3.1/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.3.1.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.4.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.4.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
@@ -114,7 +116,7 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - 点击、输入、滚动、键鼠等操作可附 `"observe":{"wait":"visual_stable","diff":true,"queries":["结果"],"screenshot":{"width":640}}` 或 `"expect":{"contains":["完成"],"notContains":["失败"]}`。也可单独用 `page_assert` 检查文字或 `"expect":{"element":{"role":"button","label":"下一页"},"count":1}`。断言失败时检查 `ok` 和 `actionCompleted`。
 - `browser_sequence` 示例为 `{"tab":1,"steps":[{"action":"page_assert","expect":{"contains":["列表"]}},{"action":"browser_scroll","pixels":300},{"action":"page_find","queries":["下一页"]}],"returnSteps":[2]}`。最多 24 步，只在当前普通标签页执行，禁用嵌套、显式密码、密码箱及后台任务。仅最后一步可返回一张图。步骤编号从 0 开始，失败、页面切换或用户接管即中止；先检查 `failedStep`、`completed` 和页面现状，再决定如何继续。
 - `session_stats` 返回服务内工具调用次数、耗时、失败、图片大小、文字量、最近调用和建议。文字 Token 按每四个 ASCII 字符约一个、每个其他字符约一个估算，不含图片和协议，不能用于计费。统计只保留计数、工具名和时间等元数据。
-- Dev 的[自我学习和长期记忆](docs/learning.md)支持独立 Markdown 笔记、版本化工作流、事件监听与瞬时回看。在右侧「学习与记忆」中管理，内容跨重启保留。
+- Dev 的[快速响应、自我学习和长期记忆](docs/learning.md)支持独立 Markdown 笔记、版本化工作流、事件监听与瞬时回看。在右侧「响应与记忆」中管理，内容跨重启保留。
 - Dev 的视频理解按「语音转写定位 → 局部拼图 → 高清单帧 → 必要时短音视频」逐级取证，信息足够时停止。参数和示例见[按需截取音视频](docs/media-clips.md)。需要观察网页交互过程时，可使用[网页录制与动态拼图](docs/screen-recording.md)。
 - 先调用 `browser_tabs`、`video_list` 和 `transcript_list`。视频转写使用媒体 ID，播放器操作使用从 0 开始的 index。选择 `video_frames` 时传入 tab、index、start、end（秒）和 count（1 到 100）。用 `task_status` 等待完成，`task_result` 默认返回编号拼图。只在需要放大时指定 `sheet: false` 和图上编号 `offset`。每次保留一组，最多 64 MiB，关闭服务后清空。
 - `video_list` 给顶层和内嵌播放器统一编号。`embedded: true` 表示 iframe 中的播放器。使用 `video_frame` 或 `video_frames` 只取播放器画面，保持普通标签页在前台，拼图完成后尝试恢复位置。跨源画布不可读时只截播放器可见部分，遮挡或未加载时可能取不到。登录表单、DRM 与直播不支持截帧。场景模式可能遗漏短暂变化。

@@ -133,7 +133,7 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
   mouse_move: tool('移动并悬停，按住时连续拖动。' + coords, { ...point,record:z.boolean().optional(), durationMs: durationMs.default(200) }),
   mouse_down: tool('按住鼠标，随后用 mouse_move 和 mouse_up。空闲十秒自动松开。' + coords, { ...point, button }),
   mouse_up: tool('移动至目标并释放已按住的按键。' + coords, point),
-  mouse_click: tool('单击、双击或长按。button 指定左、中、右键。' + coords, {
+  mouse_click: tool('单击、双击或长按。目标刷新快或首次错过就切到 workflow_fast_response。button 指定左、中、右键。' + coords, {
     ...point, button, count: z.number().int().min(1).max(2).default(1), holdMs: durationMs.default(40)
   }),
   mouse_path: tool('连续画一笔，mode=move 只悬停。points 为 [x,y] 数组。polyline 折线，smooth 平滑穿点，quadratic 起点后每组控制点和终点，cubic 每组两控制点和终点，arc 起点、经过点、终点。closed 闭合。verify 检查画面变化。'+coords,{
@@ -181,7 +181,7 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
   image_get: tool('用 sheetId 和 index（从 1 开始）或直接用 imageId 取缓存原图。region 相对缓存图像素或百分比，裁剪结果不能直接用于点击。',{
     sheetId:z.string().uuid().optional(),index:z.number().int().min(1).max(16).optional(),imageId:z.string().uuid().optional(),region:crop.optional()
   }),
-  browser_screenshot: tool('网页 JPEG。captureOnly=true 仅缓存供 image_sheet 拼图。region 局部、regions 拼图、snapshot+element 控件、centerCursor 鼠标中心、from 对比 imageId。grid=true 或 2–10 自适应反差网格，刻度为网页视口百分比和 CSS 像素，按刻度点击勿带 imageId，numbers 编号。返回 imageId 可按图片像素点击。', { ...tab, ...shot }),
+  browser_screenshot: tool('网页 JPEG。若逐图决策来不及，立即用 workflow_fast_response。captureOnly=true 仅缓存供 image_sheet 拼图。region 局部、regions 拼图、snapshot+element 控件、centerCursor 鼠标中心、from 对比 imageId。grid=true 或 2–10 自适应反差网格，刻度为网页视口百分比和 CSS 像素，按刻度点击勿带 imageId，numbers 编号。返回 imageId 可按图片像素点击。', { ...tab, ...shot }),
   video_list: tool('列出主页面和内嵌播放器 index 和可下载或转写的媒体 id', tab),
   video_play: tool('开始播放', video),
   video_pause: tool('暂停播放', video),
@@ -320,6 +320,21 @@ export function parseTool(name:string, input:unknown): Record<string,any> {
     throw err
   }
   const a = result.data as Record<string,any>
+  if ((name==='memory_save'||name==='workflow_save'||name==='memory_find'||name==='workflow_find') && a.scope) {
+    const raw=a.scope.trim().toLowerCase()
+    try {
+      // A scope must never silently widen to global when a client supplied prose.
+      if(raw==='global')a.scope=raw
+      else {
+        if(!/^(?:https?:\/\/)?(?:\[[a-f0-9:]+\]|[\p{L}\p{M}\p{N}_.-]+)(?::[0-9]+)?\/?$/u.test(raw))
+          throw Error()
+        const host=new URL(raw.includes('://')?raw:'https://'+raw).hostname
+        if(!host || host==='global' || (!host.includes('.') && !host.startsWith('[') && host!=='localhost'))
+          throw Error()
+        a.scope=host
+      }
+    } catch {throw new InvalidInput([],[],['scope'])}
+  }
   if(name==='screen_record'||name==='screen_frames'){
     if((a.element!==undefined)!==(a.snapshot!==undefined)||[a.region,a.element,a.canvasId].filter(v=>v!==undefined).length>1)
       throw new InvalidInput([],[],['region','snapshot','element','canvasId'])
@@ -371,7 +386,7 @@ export function failure(error:unknown) {
   if (error instanceof Error && /^(INVALID_ARGUMENT|UNSUPPORTED|STALE_SCENE|STALE_CAMERA|OCCLUDED|DIRECT_UNAVAILABLE|BUDGET_EXCEEDED|AMBIGUOUS_TARGET|EXTENSION_DISABLED|CONFLICT|UNIT_UNKNOWN)$/.test(error.message))
     return {code:error.message,error:'请核对画布、对象和当前版本',suggestion:'canvas_list / canvas_inspect'}
   if (error instanceof InvalidInput) return {error:error.message, code:'INVALID_ARGUMENT',
-    missing:error.missing,unknown:error.unknown,invalid:error.invalid,suggestion:'检查工具 inputSchema，删除多余字段并补齐必填项'}
+    missing:error.missing,unknown:error.unknown,invalid:error.invalid,suggestion:error.invalid.includes('scope')?'scope 只填域名或 global，适用条件放在 when。请修正后重试，未保存。':error.missing.includes('tab')?'未执行。先从 browser_tabs 获取活动标签 id，每次传 tab，包括截图、鼠标和键盘。':'检查工具 inputSchema，删除多余字段并补齐必填项'}
   const msg = error instanceof Error && /^[\u4e00-\u9fff，。 ]+$/.test(error.message)
     ? error.message : '操作未完成，请检查授权、页面及参数'
   const code = /暂停|打断/.test(msg) ? 'PAUSED' : /超时/.test(msg) ? 'TIMEOUT' : /授权|保护|禁止/.test(msg)

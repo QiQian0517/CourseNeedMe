@@ -1,8 +1,25 @@
-# 自我学习和长期记忆 · Dev 使用说明
+# 快速响应、自我学习和长期记忆 · Dev 使用说明
+
+## 模型如何选择工具
+
+首次接入读取本机服务根地址的 instructions。HTTP 客户端用 GET /api/v1/tools?groups=1 先查分组，再用 ?group=fast 查快速响应工具，用 ?group=learn 查经验。GET /api/v1/tools/工具名 返回完整参数。原有完整目录和 ?compact=1 仍可用。
+
+MCP 默认 /mcp 保持完整工具集。工具较多时可选 /mcp/compact，直接显示常用入口，其他操作通过 tool_directory 查找、tool_call 调用。后者包含多种操作权限，依赖客户端按工具名逐项审批时应使用完整模式。两种模式都会检查服务令牌、拓展、暂停与页面权限。
+
+- 简单操作直接做。限时或反复操作先查 memory_find。第一次发现目标过期就停止点旧坐标，调用 workflow_fast_response 获取本地执行方案。
+- 默认只生成方案。提供 region 和 color 后可获取颜色监听定义。先 workflow_validate，再 workflow_run，最后用 workflow_status 和 workflow_result 核实。默认 observe，只在用户授权操作且区域内目标唯一时传 action=click。监听一次，10 秒内没有命中会超时。多个同色区域的平均中心可能是空白处。
+- 复现问题或验证有效做法后先检索，再用 memory_save 存适用条件、方法与证据。更新原记录带 id、expectedRevision 和 note。可复用流程可单独保存，避免记录临时页面编号、凭据和隐私。
+- 时间提示统计同一标签上一次截图返回到下一次操作发起的间隔。它不检测目标是否真的过期，也不会自动执行动作。
+
+## 视觉试定位
+
+用 workflow_validate 传入 mode=locate 和 definition，查看 visual 数组。每个颜色条件返回本次采样的匹配像素数、占比、阈值判断与视口中心。变化条件只建立首帧参考，matched 为 null。试定位不触发按键或点击，也不能证明多帧稳定性。
+
+视觉监听不再按颜色条件条数截断。相同区域和采样参数的匿名条件共用一份图像和像素数据，仍分别判断阈值与触发次数。命名缓存保留各自的回看历史。处理量大时执行器让出主线程，检查暂停、取消与超时。可用结果中的 stats.regions 和 dropped 检查采样与积压情况。
 
 ## 在右侧管理
 
-打开「拓展 → 自我学习和长期记忆」，开启后右侧出现「学习与记忆」。用户无需启动 AI 服务就可管理本机内容。在拓展设置中可以关闭 AI 的自动学习写入，保留检索和手工编辑。
+打开「拓展 → 快速响应、自我学习和长期记忆」，开启后右侧出现「响应与记忆」。用户无需启动 AI 服务就可管理本机内容。在拓展设置中可以关闭 AI 的自动学习写入，保留检索和手工编辑。
 
 - 「全部」包含纯记忆和工作流，包括草稿、归档、回收站。用分类、状态、关键词缩小范围。勾选多项可一起移动分类或替换标签。
 - 「纯记忆」只需填写 Markdown 正文。一句技巧也能保存，支持较长的分节指南，不会执行正文内的代码。类型包括做法、经验、技巧、偏好和踩坑。
@@ -30,7 +47,7 @@
 - memory_get 与 workflow_get 支持 part=summary / history / guide / full；流程另有 definition。指定 section 按 Markdown 小标题读取，长文按照 next 和 offset 分页。传 revision 可看固定旧版。
 - workflow_save 必须提供完整 definition，修改时同样传 id、expectedRevision 和 note。guide 保存说明文档，memoryIds 引用独立笔记。冲突返回 REVISION_CONFLICT，需要重读、比较、合并，不能盲目覆盖。
 - memory_manage 与 workflow_manage 支持 move、tag、favorite、archive、restore、trash、rollback、stale、publish。单条用 id 和 expectedRevision，多条用 ids 和 revisions。rollback 的 revision 为想恢复的版本。
-- scope 可填站点域名，查找时传 tab 会使用页面域名。留空为全局。明确偏好需用户核实，AI 不可直接改写用户已确认的偏好。范围属于匹配条件，不作为安全凭证。
+- scope 仅填写站点域名或 global，适用场景写到 when，查找时传 tab 会使用页面域名。留空为全局。明确偏好需用户核实，AI 不可直接改写用户已确认的偏好。范围属于匹配条件，不作为安全凭证。
 
 ## 怎样抓住短暂事件
 
