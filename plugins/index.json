@@ -1,12 +1,31 @@
-[
-  {
-    "apiVersion": 1,
-    "id": "classic",
-    "name": "旧版网页兼容",
-    "version": "1.0.0",
-    "author": "CourseNeedMe",
-    "description": "使用 Ruffle 0.8.0 播放旧版 Flash 网页和本地 SWF 文件，按站点启用。",
-    "matches": [],
-    "sha256": "fe80d12b4d610ba393d3497647d96360d1ac64dead4d44e32f603f69b7055a88"
-  }
-]
+{
+  "schemaVersion": 1,
+  "name": "CourseNeedMe 官方插件库",
+  "plugins": [
+    {
+      "id": "classic",
+      "name": "旧版网页兼容",
+      "author": "CourseNeedMe",
+      "keywords": [
+        "Flash",
+        "SWF",
+        "Ruffle",
+        "旧版网页",
+        "兼容模式"
+      ],
+      "description": "使用 Ruffle 0.8.0 播放旧版 Flash 网页和本地 SWF 文件，按站点启用。",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "url": "https://raw.githubusercontent.com/QiQian0517/CourseNeedMe/545ef2faaaa00fbee6fdc078d77a205476e041ac/plugins/classic/plugin.json",
+          "sha256": "fe80d12b4d610ba393d3497647d96360d1ac64dead4d44e32f603f69b7055a88"
+        },
+        {
+          "version": "1.0.1",
+          "url": "https://raw.githubusercontent.com/QiQian0517/CourseNeedMe/c7a06e094785609fcd5f8188178328704ff2e499/plugins/classic/plugin.json",
+          "sha256": "7422a0f8d0c68d12b142eb881fb23f6dbac5e4c4f05f84afacec74e36ed1940d"
+        }
+      ]
+    }
+  ]
+}
