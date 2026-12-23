@@ -1,143 +1,43 @@
-name: Apple Silicon recovery
+name: Publish verified v2.4.0 packages
 on:
   push:
     branches: [test/arm64-240]
 permissions:
-  contents: read
   actions: read
+  contents: write
 jobs:
-  package:
-    runs-on: macos-15-intel
-    timeout-minutes: 20
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SOURCE: baf61a1f08976d8a90226d787fe95f3d40e47a42
+      RECOVERY: ffdb3873a46dfdd074c15e024ee1835bb5dfb786
+      RUN: 51313793025
+      TAG: v2.4.0
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: baf61a1f08976d8a90226d787fe95f3d40e47a42
+          ref: ${{ env.SOURCE }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 51094851126
-          name: decoder-mac-arm64
-          path: decoder
-      - name: Compile and package locked arm64 dependencies
+      - name: Check source, artifact provenance and payloads
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = baf61a1f08976d8a90226d787fe95f3d40e47a42
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run typecheck
-          npm run test:segmenter
-          npm run test:update
-          chmod +x decoder/ffmpeg
-          lipo decoder/ffmpeg -verify_arch arm64
-          node <<'JS'
-          const p=require('./package-lock.json').packages['node_modules/sherpa-onnx-darwin-arm64']
-          const cp=require('node:child_process'),fs=require('node:fs')
-          cp.execFileSync('curl',['--fail','--retry','3','-o','/tmp/arm.tgz',p.resolved])
-          if ('sha512-'+require('node:crypto').createHash('sha512').update(fs.readFileSync('/tmp/arm.tgz')).digest('base64')!==p.integrity) throw Error('Package integrity failed')
-          const dir='node_modules/sherpa-onnx-darwin-arm64'
-          fs.mkdirSync(dir,{recursive:true})
-          cp.execFileSync('tar',['xzf','/tmp/arm.tgz','-C',dir,'--strip-components=1'])
-          fs.renameSync('node_modules/sherpa-onnx-darwin-x64','/tmp/cnm-host-only')
-          JS
-          npm run dist -- --mac --arm64
-          app=release/mac-arm64/CourseNeedMe.app
-          codesign --verify --deep --strict --verbose=2 "$app"
-          test -s "$app/Contents/Resources/asr_gpu.py"
-          find "$app" -name sherpa-onnx.node | grep sherpa-onnx-darwin-arm64
-          test ! -d "$app/Contents/Resources/app.asar.unpacked/node_modules/sherpa-onnx-darwin-x64"
-          find "$app" -type f -print0 | xargs -0 file | grep 'Mach-O' > /tmp/cnm-check
-          cat /tmp/cnm-check
-          if grep -v arm64 /tmp/cnm-check; then exit 1; fi
-          lipo "$app/Contents/MacOS/CourseNeedMe" -verify_arch arm64
-          lipo "$app/Contents/Resources/decoder/ffmpeg" -verify_arch arm64
-          if find release -iname '*.onnx' | grep .; then exit 1; fi
-          hdiutil verify release/CourseNeedMe-2.4.0-mac-arm64.dmg
-          shasum -a 256 release/CourseNeedMe-2.4.0-mac-arm64.dmg
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-mac-arm64
-          compression-level: 0
-          if-no-files-found: error
-          path: release/CourseNeedMe-2.4.0-mac-arm64.dmg
-
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: win
-            arch: x64
-          - os: ubuntu-24.04
-            target: linux
-            arch: x64
-          - os: macos-15-intel
-            target: mac
-            arch: x64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: baf61a1f08976d8a90226d787fe95f3d40e47a42
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run typecheck
-      - run: npm run test:segmenter
-      - run: npm run test:update
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 51312309432
-          name: decoder-${{ matrix.target }}-${{ matrix.arch }}
-          path: decoder
-      - name: Verify bundled FFmpeg
-        shell: bash
-        run: |
-          set -eo pipefail
-          if test -f decoder/ffmpeg.exe; then bin=decoder/ffmpeg.exe; else bin=decoder/ffmpeg; fi
-          chmod +x "$bin"
-          "$bin" -version
-          node -e "require('fs').writeFileSync('input.pcm', Buffer.alloc(32000))"
-          "$bin" -hide_banner -loglevel error -f s16le -ar 16000 -ac 1 -i pipe:0 -map 0:a:0 -vn -ac 1 -ar 16000 -sample_fmt s16 -f s16le decoded.pcm < input.pcm
-          test "$(wc -c < decoded.pcm)" -eq 32000
-          node -e "require('fs').writeFileSync('frame.yuv', Buffer.alloc(160*90*3/2*10,128))"
-          "$bin" -hide_banner -loglevel error -f rawvideo -pix_fmt yuv420p -s 160x90 -r 10 -i frame.yuv -f s16le -ar 16000 -ac 1 -i input.pcm -vf "fps=5,scale=128:72,pad=128:96:0:12,format=yuv420p" -c:v mpeg4 -c:a aac -movflags +faststart clip.mp4
-          "$bin" -hide_banner -loglevel error -i clip.mp4 -map 0:a:0 -c:a aac clip.m4a
-          "$bin" -hide_banner -loglevel error -i clip.mp4 -map 0:a:0 -c:a pcm_s16le clip.wav
-          test -s clip.mp4 && test -s clip.m4a && test -s clip.wav
-      - run: node -e "if (!require('sherpa-onnx-node').OfflineRecognizer.createAsync) process.exit(1)"
-      - run: npm run dist -- --${{ matrix.target }} --${{ matrix.arch }}
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Verify macOS app signature
-        if: runner.os == 'macOS'
-        run: codesign --verify --deep --strict --verbose=2 release/mac*/CourseNeedMe.app
-      - name: Check packaged runtime
-        shell: bash
-        run: |
-          find release -path '*/resources/decoder/ffmpeg*' -o -path '*/Resources/decoder/ffmpeg*' | grep .
-          if test -f decoder/ffmpeg-8.1.4-source.tar.gz; then cp decoder/ffmpeg-8.1.4-source.tar.gz release/; fi
-          find release -name 'sherpa-onnx.node' | grep .
-          if find release -iname '*.onnx' | grep .; then exit 1; fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-${{ matrix.target }}-${{ matrix.arch }}
-          compression-level: 0
-          if-no-files-found: error
-          path: |
-            release/*.exe
-            release/*.AppImage
-            release/*.dmg
-            release/*.tar.gz
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(gh api "$repo/commits/main" --jq .sha)" = "$SOURCE"
+          test "v$(node -p "require('./package.json').version")" = "$TAG"
+          gh api "$repo/actions/runs/51312309432" | jq -e --arg sha "$SOURCE" '.head_sha==$sha and .head_branch=="main" and .event=="push" and .path==".github/workflows/build.yml" and .status=="completed"'
+          gh api "$repo/actions/runs/$RUN" | jq -e --arg sha "$RECOVERY" '.head_sha==$sha and .conclusion=="success" and .path==".github/workflows/recovery.yml"'
+          gh run download -R "$GITHUB_REPOSITORY" "$RUN" -n package-win-x64 -D packages
+          gh run download -R "$GITHUB_REPOSITORY" "$RUN" -n package-linux-x64 -D packages
+          gh run download -R "$GITHUB_REPOSITORY" "$RUN" -n package-mac-x64 -D packages
+          gh run download -R "$GITHUB_REPOSITORY" "$RUN" -n package-mac-arm64 -D packages
+          cd packages
+          files=(CourseNeedMe-2.4.0-win-x64.exe CourseNeedMe-2.4.0-linux-x86_64.AppImage CourseNeedMe-2.4.0-mac-x64.dmg CourseNeedMe-2.4.0-mac-arm64.dmg ffmpeg-8.1.4-source.tar.gz)
+          for f in "${files[@]}"; do test -s "$f"; done
+          sha256sum "${files[@]}" | tee SHA256SUMS.txt
+          gh api "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$SOURCE"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "CourseNeedMe $TAG" --notes-file ../RELEASE.md "${files[@]}" SHA256SUMS.txt
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
