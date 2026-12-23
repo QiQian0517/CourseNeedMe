@@ -343,6 +343,16 @@ export interface InvokeApi {
   'classic.open': { args: []; result: void }
   'classic.site': { args: [origin: string, allow: boolean]; result: Settings }
   'extensions.writing': { args:[id:'memory'|'skill',allow?:boolean]; result:boolean }
+  'plugins.state': {args: []; result: import('./plugins').PluginState}
+  'plugins.refresh': {args: []; result: import('./plugins').PluginState}
+  'plugins.cancel': {args: []; result: void}
+  'plugins.cached': {args: [url:string]; result: import('./plugins').Registry|null}
+  'plugins.catalog': {args: [url?:string]; result: import('./plugins').Registry}
+  'plugins.forget': {args:[url:string];result:import('./plugins').PluginState}
+  'plugins.install': {args: [kind:'official'|'github'|'repair', value:string,choice?:import('./plugins').PluginChoice]; result: import('./plugins').PluginState}
+  'plugins.remove': {args: [id:string,revision:string]; result: import('./plugins').PluginState}
+  'plugins.toggle': {args: [id:string,active:boolean,revision:string]; result: import('./plugins').PluginState}
+  'plugins.open': {args: []; result: void}
   'extensions.set': { args: [id: import('./extensions').ExtensionId, enabled: boolean]; result: Settings }
   'settings.update': { args: [patch: Partial<Settings>]; result: Settings }
   'settings.chooseDir': { args: []; result: string | null }
@@ -393,6 +403,8 @@ export interface SendApi {
 
 /** 主进程 → 渲染进程的事件。 */
 export interface EventApi {
+  'plugins.progress': {file:string;loaded:number;total:number}
+  plugins: import('./plugins').PluginState
   'ai': AiState
   tabs: TabsState
   videos: VideoListState

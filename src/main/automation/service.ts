@@ -1176,6 +1176,7 @@ export class Automation {
     const { transcribe, downloads, registry } = this.deps
     const entry = extensions.find(e => entryName(e.id) === name)
     if (entry) {
+      if(entry.id==='classic'&&!this.native.classicInstalled)return {id:entry.id,enabled:false,canEnable:false,code:'PLUGIN_REQUIRED',hint:'请用户在拓展 → 搜索下载旧版网页兼容'}
       if(entry.id==='video'&&!this.native.videoReady()){
         return {id:entry.id,name:entry.name,enabled:false,canEnable:false,code:'MODEL_REQUIRED',
           hint:'缺少必要组件，请用户在拓展 → 视频理解 → 设置下载任意一款转写模型，推荐 SenseVoice。'}

@@ -1,4 +1,6 @@
 require('./learning-harness.cjs')(async ({ assert, ui, view, wait, serve, shell }) => {
+  await assert.rejects(ui('extensions.set','classic',true))
+  await ui('plugins.install','official','classic')
   const { BrowserWindow, webContents } = require('electron')
   // Minimal 100x100 SWF with a single green frame.
   const bits = '01100' + [0, 2000, 0, 2000].map(n => n.toString(2).padStart(12,'0')).join('')

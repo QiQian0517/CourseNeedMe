@@ -1,6 +1,6 @@
 {
   "name": "courseneedme",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "桌面视频下载浏览器与本地语音转写工具",
   "main": "./out/main/index.js",
   "private": true,
@@ -46,6 +46,9 @@
     "pack": "npm run build && npm run build:native && electron-builder --dir --publish never",
     "test:permissions": "electron tests/permissions.cjs && node tests/vault-toggle.cjs && npm run test:dialogs",
     "test:dialogs": "electron tests/dialogs.cjs && node tests/dialog-restart.cjs",
+    "test:plugin-versions": "node tests/plugin-versions.cjs",
+    "test:plugin-live": "electron tests/plugin-live.cjs",
+    "test:plugin-store": "electron tests/plugin-store.cjs",
     "test:classic": "electron tests/classic.cjs"
   },
   "dependencies": {
@@ -60,7 +63,6 @@
     "js-yaml": "^4.3.3"
   },
   "devDependencies": {
-    "@ruffle-rs/ruffle": "0.8.0",
     "@types/node": "^26.6.6",
     "@vitejs/plugin-vue": "^6.0.11",
     "babylonjs": "^9.40.0",

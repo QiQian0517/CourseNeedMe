@@ -2,6 +2,7 @@ require('./learning-harness.cjs')(async({ui,assert,raw,wait,view,shell,dir})=>{
   assert.equal((await raw('extension_video',{})).code,'MODEL_REQUIRED')
   assert.equal((await raw('extension_video',{action:'enable'})).canEnable,false)
   await assert.rejects(ui('extensions.set','video',true))
+  await ui('plugins.install','official','classic')
   shell.send('vd:event',{type:'show-view',payload:'extensions'})
   await wait(300)
   const click=async s=>{await view('document.querySelector('+JSON.stringify(s)+').click()');await wait(180)}

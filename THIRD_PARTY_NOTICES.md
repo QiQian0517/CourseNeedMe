@@ -4,7 +4,7 @@ CourseNeedMe source code is MIT licensed. The following components retain their 
 
 - Electron and Chromium notices are also included in the corresponding runtime distribution.
 - Microsoft.Web.WebView2 (Windows only), see resources/native/WebView2-LICENSE.txt and WebView2-NOTICE.txt.
-- Ruffle Web 0.8.0 (MIT option), https://github.com/ruffle-rs/ruffle/tree/v0.8.0 — full copyright and license in resources/ruffle/LICENSE_MIT.
+- Ruffle Web 0.8.0 (MIT option), https://github.com/ruffle-rs/ruffle/tree/v0.8.0 — full copyright and license in the optional plugins/classic/LICENSE_MIT.
 - Vue (MIT), https://github.com/vuejs/core
 - Font Awesome Free (OFL / MIT / CC BY), https://fontawesome.com/
 - sherpa-onnx (Apache-2.0), https://github.com/k2-fsa/sherpa-onnx
@@ -493,4 +493,4 @@ SOFTWARE.
 
 ### Ruffle sources and notices
 
-The unmodified Ruffle web runtime is distributed under the MIT option. See licenses/Ruffle.md for the upstream notices and dependency licenses. Source code for the runtime and its dependencies, including MPL-covered components, can be obtained from https://github.com/ruffle-rs/ruffle/tree/v0.8.0 and the repositories listed in licenses/Ruffle.md. Use the [versioned Cargo.lock](https://github.com/ruffle-rs/ruffle/blob/v0.8.0/Cargo.lock) with Cargo's `cargo vendor --locked` to retrieve the corresponding dependency sources.
+The unmodified Ruffle web runtime is distributed under the MIT option. See plugins/classic/NOTICE.md for the upstream notices and dependency licenses. Source code for the runtime and its dependencies, including MPL-covered components, can be obtained from https://github.com/ruffle-rs/ruffle/tree/v0.8.0 and the repositories listed in plugins/classic/NOTICE.md. Use the [versioned Cargo.lock](https://github.com/ruffle-rs/ruffle/blob/v0.8.0/Cargo.lock) with Cargo's `cargo vendor --locked` to retrieve the corresponding dependency sources.

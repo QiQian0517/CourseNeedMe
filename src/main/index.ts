@@ -148,7 +148,7 @@ if (!app.requestSingleInstanceLock()) {
     transcribe = transcribeManager
     const publicSettings = () => ({ ...settings.get(), downloadDir: settings.downloadDir })
 
-    const ai = registerIpc({
+    const ai = await registerIpc({
       http,
       browser,
       registry,

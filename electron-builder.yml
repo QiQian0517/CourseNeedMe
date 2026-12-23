@@ -7,16 +7,12 @@ files:
   - out/**/*
   - LICENSE
   - THIRD_PARTY_NOTICES.md
-  - licenses/Ruffle.md
   - "!**/*.map"
   - "!**/*.onnx"
   - "!**/ffmpeg-static/**"
 asarUnpack:
   - node_modules/sherpa-onnx-*/**/*
 extraResources:
-  - from: node_modules/@ruffle-rs/ruffle
-    to: ruffle
-    filter: ['ruffle.js', '*.wasm', 'LICENSE_MIT']
   - from: src/main/transcribe/asr_gpu.py
     to: asr_gpu.py
   - from: decoder

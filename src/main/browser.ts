@@ -333,6 +333,12 @@ export class Browser {
     }
   }
 
+  pluginReady?: (wc: WebContents) => void
+  pluginForget?: (wc: WebContents) => void
+  pluginPages() {
+    return this.ordered().filter(t=>!t.incognito&&!t.historyPage&&!t.wc.isDestroyed()&&!t.wc.isLoadingMainFrame()).map(t=>t.wc)
+  }
+
   private ordered(): Tab[] {
     return this.order.map((id) => this.tabs.get(id)).filter((tab): tab is Tab => !!tab)
   }
@@ -683,14 +689,16 @@ export class Browser {
       if (!main && !tab.incognito && this.deps.settings.enabled('classic'))
         this.classic.attachGameFrame(wc, pid, rid, this.deps.settings.get().classicSites)
     })
-    wc.once('destroyed', () => this.classic.forget(wc))
+    wc.once('destroyed', () => {this.classic.forget(wc);this.pluginForget?.(wc)})
     wc.on('dom-ready', () => {
+      if (!tab.incognito && !tab.historyPage) this.pluginReady?.(wc)
       if (!tab.incognito && this.deps.settings.enabled('classic'))
         this.classic.attach(wc, this.deps.settings.get().classicSites)
     })
     wc.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument) return
       this.classic.forget(wc)
+      this.pluginForget?.(wc)
       if (this.activeTab === tab) this.onPickerNavigation?.()
       // 内置错误页不是用户访问的页面，保留失败前的状态。
       if (tab.failedUrl && details.url.startsWith('data:text/html')) return

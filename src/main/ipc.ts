@@ -1,3 +1,4 @@
+import { Plugins } from './plugins'
 import { nativeMode, openNative } from './nativeBrowser'
 import { Automation } from './automation/service'
 import { Passwords } from './passwords'
@@ -45,7 +46,7 @@ function errorMessage(err: unknown): string {
 /** 「转写本地文件」的文件选择框里列出的扩展名。 */
 const MEDIA_EXTENSIONS = ['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'ts', 'm4v', 'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus']
 
-export function registerIpc(deps: IpcDeps): Automation {
+export async function registerIpc(deps: IpcDeps): Promise<Automation> {
   const { browser, registry, settings, downloads } = deps
 
   /** 对外暴露的设置：downloadDir 永远是解析后的实际目录。 */
@@ -64,9 +65,21 @@ export function registerIpc(deps: IpcDeps): Automation {
 
   const passwords = new Passwords(browser, settings, deps.broadcastSettings)
   const ai = new Automation(deps, passwords)
+  const plugins = new Plugins(deps,ai.native)
+  await plugins.start()
   app.on('before-quit', () => ai.stop())
   ipcMain.handle('course:video-active', () => settings.enabled('video'))
   const invokeHandlers: InvokeHandlers = {
+    'plugins.state': () => plugins.state(),
+    'plugins.cached': (_,url) => plugins.cached(url),
+    'plugins.catalog': (_,url) => plugins.list(url),
+    'plugins.forget': (_,url) => plugins.forget(url),
+    'plugins.cancel': () => plugins.cancel(),
+    'plugins.open': () => plugins.open(),
+    'plugins.refresh': () => plugins.refresh(),
+    'plugins.install': (_,kind,value,choice) => plugins.install(kind,value,choice),
+    'plugins.remove': (_,id,revision) => plugins.remove(id,revision),
+    'plugins.toggle': (_,id,value,revision) => plugins.toggle(id,value,revision),
     'classic.open': () => browser.classic.open(),
     'classic.site': (_, origin, allow) => {
       const tab = browser.activeTab
@@ -83,8 +96,9 @@ export function registerIpc(deps: IpcDeps): Automation {
       return publicSettings()
     },
     'extensions.writing': (_,id,allow) => ai.writingPreference(id,allow),
-    'extensions.set': (_, id, enabled) => {
+    'extensions.set': async (_, id, enabled) => {
       ai.native.set(id, enabled)
+      if(id==='classic')await plugins.onNativeChange()
       return publicSettings()
     },
     'memory.request': (_, name, args) => ai.panelRequest('memory',name,args),

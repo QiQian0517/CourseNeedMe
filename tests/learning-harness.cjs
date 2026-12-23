@@ -110,7 +110,7 @@ module.exports = (test, fixture = false) => {
 
     return test({ ...ctx, url, tab, page, js, start, result, status, until, run })
   }
-  setTimeout(() => app.exit(2), 120000)
+  setTimeout(() => app.exit(2), process.env.CNM_LIVE_PLUGINS ? 900000 : 120000)
   main()
     .then(() => console.log('PASS', process.argv[1], calls))
     .catch((e) => {

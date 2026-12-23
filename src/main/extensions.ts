@@ -2,6 +2,7 @@ import { extensions, type ExtensionId } from '../shared/extensions'
 import type { IpcDeps } from './ipc'
 
 export class NativeExtensions {
+  classicInstalled = false
   private readonly lifecycle: Record<ExtensionId, (active: boolean) => void>
   constructor(private deps: IpcDeps, cancelFrames: () => void, cancelSpatial: () => void, disable: (id:'memory'|'skill'|'fast_response') => void) {
     this.lifecycle = {
@@ -37,6 +38,7 @@ export class NativeExtensions {
   set(id: ExtensionId, active: boolean): void {
     if (!extensions.some(e => e.id === id) || typeof active !== 'boolean') throw Error('未知拓展或无效状态')
     const { settings } = this.deps
+    if(id==='classic'&&active&&!this.classicInstalled)throw Error('请在拓展 → 搜索下载旧版网页兼容')
     if(id==='video'&&active&&!this.videoReady())throw Error('缺少必要组件，请在设置下载至少一款转写模型（推荐 SenseVoice）')
     if (settings.enabled(id) === active) return
     const disabledExtensions = settings.get().disabledExtensions.filter(key => key !== id)
