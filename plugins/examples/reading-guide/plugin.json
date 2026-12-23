@@ -2,10 +2,24 @@
   "apiVersion": 1,
   "id": "reading-guide",
   "name": "阅读标尺示例",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "CourseNeedMe",
   "description": "在 example.org 的页面上显示跟随鼠标移动的水平标尺。",
-  "matches": ["https://example.org"],
-  "scripts": ["main.js"],
-  "styles": ["style.css"]
+  "matches": [
+    "https://example.org"
+  ],
+  "scripts": [
+    "main.js"
+  ],
+  "styles": [
+    "style.css"
+  ],
+  "keywords": [
+    "阅读",
+    "标尺"
+  ],
+  "files": {
+    "main.js": "726cb8e075c02b4eaf6245faaa147a1bccac63d96e00749d2f63f0e7e6144f79",
+    "style.css": "8c982c3e8512ae5facb5f6461343c1fe4ca4382728724bc72a03c1baf29a2892"
+  }
 }
