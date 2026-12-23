@@ -58,7 +58,7 @@ require('./learning-harness.cjs')(async (ctx) => {
     assert.equal((await raw('workflow_status', { runId: job.runId, waitMs: 1000 })).state, 'completed')
     assert.equal((await raw('memory_find', { query: '遥远星系' })).total, 0)
     await ui('ai.change', 'stop')
-    await view("if(!document.querySelector('.learn'))document.querySelector('[title=长期记忆]').click()")
+    await view("if(!document.querySelector('.learn'))document.querySelector('button.entry[title=长期记忆]').click()")
     await wait(500)
     assert(await view("document.querySelector('.learn')?.innerText.includes('等待稳定')"))
   }

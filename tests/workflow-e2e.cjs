@@ -103,7 +103,7 @@ require('./learning-harness.cjs')(async (ctx) => {
   })
   assert((await mcp.text()).includes(flow.id))
   await ui('ai.change', 'stop')
-  await view("if(!document.querySelector('.learn'))document.querySelector('[title=工作流（SKILL）]').click()")
+  await view("if(!document.querySelector('.learn'))document.querySelector('button.entry[title=工作流（SKILL）]').click()")
   await wait(450)
   const click = (label) =>
     view(
@@ -119,7 +119,7 @@ require('./learning-harness.cjs')(async (ctx) => {
   assert(await view("document.querySelector('.learn').innerText.includes('page_tables')"))
   await click('‹ 列表')
   await wait(200)
-  await view("document.querySelector('[title=长期记忆]').click()")
+  await view("document.querySelector('button.entry[title=长期记忆]').click()")
   await wait(300)
   await click('＋ 记忆')
   await view(
