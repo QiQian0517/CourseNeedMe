@@ -1,0 +1,30 @@
+{
+  "apiVersion": 1,
+  "id": "reading-focus",
+  "name": "阅读聚焦示例",
+  "keywords": [
+    "标尺",
+    "聚焦",
+    "阅读"
+  ],
+  "version": "1.0.0",
+  "description": "将 example.org 的阅读标尺加宽为半透明色带，演示自动获取依赖。",
+  "author": "CourseNeedMe",
+  "matches": [
+    "https://example.org"
+  ],
+  "styles": [
+    "focus.css"
+  ],
+  "files": {
+    "focus.css": "22c7ec623b3d908b4d62e064ddbe2b1718362ea80b48caabe65af69ca61ff59c"
+  },
+  "dependencies": [
+    {
+      "id": "reading-guide",
+      "version": "1.0.1",
+      "url": "https://raw.githubusercontent.com/QiQian0517/CourseNeedMe/00de7158aec8bc5a33d0313a9f20cea3af718385/plugins/examples/reading-guide/plugin.json",
+      "sha256": "1e10eedd5b59013b5690e0f0b7040aa71c06668485aeedd022e11aa5da777785"
+    }
+  ]
+}
