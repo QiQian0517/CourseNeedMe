@@ -1,0 +1,77 @@
+name: Apple Silicon recovery
+on:
+  push:
+    branches: [test/native-270]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b2a3a562755634932cffcadc7362abf1aa12822b
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51094851126
+          name: decoder-mac-${{ matrix.arch }}
+          path: decoder
+      - name: Compile and package locked arm64 dependencies
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b2a3a562755634932cffcadc7362abf1aa12822b
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          npm run test:segmenter
+          npm run test:update
+          chmod +x decoder/ffmpeg
+          target="${{ matrix.arch }}"
+          lipo decoder/ffmpeg -verify_arch "${target/x64/x86_64}"
+          if [[ '${{ matrix.arch }}' == x64 ]]; then
+          node <<'JS'
+          const p=require('./package-lock.json').packages['node_modules/sherpa-onnx-darwin-x64']
+          const cp=require('node:child_process'),fs=require('node:fs')
+          cp.execFileSync('curl',['--fail','--retry','3','-o','/tmp/arm.tgz',p.resolved])
+          if ('sha512-'+require('node:crypto').createHash('sha512').update(fs.readFileSync('/tmp/arm.tgz')).digest('base64')!==p.integrity) throw Error('Package integrity failed')
+          const dir='node_modules/sherpa-onnx-darwin-x64'
+          fs.mkdirSync(dir,{recursive:true})
+          cp.execFileSync('tar',['xzf','/tmp/arm.tgz','-C',dir,'--strip-components=1'])
+          fs.renameSync('node_modules/sherpa-onnx-darwin-arm64','/tmp/cnm-host-only')
+          JS
+          fi
+          npm run dist -- --mac --${{ matrix.arch }}
+          app=$(find release -maxdepth 2 -name CourseNeedMe.app | head -1)
+          test -n "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          test -s "$app/Contents/Resources/asr_gpu.py"
+          target="${{ matrix.arch }}"
+          test "$target" != x64 || target=x86_64
+          find "$app" -name sherpa-onnx.node | grep 'sherpa-onnx-darwin-${{ matrix.arch }}'
+          test ! -e "$app/Contents/Resources/ruffle"
+          find "$app" -type f -print0 | xargs -0 file | grep 'Mach-O' > /tmp/cnm-check
+          if grep -v "$target" /tmp/cnm-check; then exit 1; fi
+          lipo "$app/Contents/MacOS/CourseNeedMe" -verify_arch "$target"
+          lipo "$app/Contents/Resources/decoder/ffmpeg" -verify_arch "$target"
+          if find release -iname '*.onnx' | grep .; then exit 1; fi
+          hdiutil verify release/CourseNeedMe-2.7.0-mac-${{ matrix.arch }}.dmg
+          shasum -a 256 release/CourseNeedMe-2.7.0-mac-${{ matrix.arch }}.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-mac-${{ matrix.arch }}
+          compression-level: 0
+          if-no-files-found: error
+          path: release/CourseNeedMe-2.7.0-mac-${{ matrix.arch }}.dmg
