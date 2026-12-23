@@ -1,42 +1,43 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { extensionSettings, toast, errorMessage } from '../../store'
+import { enabled } from '@shared/extensions'
+import { store, toast, errorMessage } from '../../store'
 import SideHeader from './SideHeader.vue'
-const emit = defineEmits(['back'])
 type Item = Record<string, any>
-const request = (name: string, a: Item = {}) =>
-  window.api.invoke('learning.request', name, JSON.parse(JSON.stringify(a)))
-const modes = ['全部', '纯记忆', '工作流', '运行记录']
-const mode = ref(0),
-  query = ref(''),
+const props=defineProps<{plugin:'memory'|'skill'}>()
+const notes=props.plugin==='memory'
+const hasMemory=computed(()=>enabled(store.settings,'memory'))
+const hasFast=computed(()=>enabled(store.settings,'fast_response'))
+function request(name:string,a:Item={}){
+  const owner=name.startsWith('memory_')?'memory':name==='validate'?'fast_response':props.plugin
+  return window.api.invoke(`${owner}.request`,name,JSON.parse(JSON.stringify(a)))
+}
+const query = ref(''),
   status = ref('all'),
   category = ref(''),
-  rows = ref<Item[]>([]),
-  runs = ref<Item[]>([])
+  rows = ref<Item[]>([])
 const current = ref<Item>(),
   versions = ref<Item[]>([]),
   definition = ref(''),
   tags = ref(''),
   original = ref(''),
   preview = ref(false)
-const templates = ref<Item[]>([]),
-  validation = ref<Item>(),
+const validation = ref<Item>(),
   previousJson = ref(''),
   selected = ref<string[]>([]),
   bulkCategory = ref(''),
   bulkTags = ref('')
 const allNotes = ref<Item[]>([])
-const autoLearn = ref(true),
+const
   permanent = ref(''),
   generation = ref(-1)
 const file = ref<HTMLInputElement>(),
-  active = ref<Item>(),
   busy = ref(false),
   issue = ref('')
 const filtered = computed(() =>
   rows.value.filter(
     (r) =>
-      (mode.value === 0 || r.kind === (mode.value === 1 ? 'memory' : 'workflow')) &&
+
       (!category.value || r.category === category.value),
   ),
 )
@@ -48,7 +49,7 @@ async function refresh() {
   try {
     const list: Item[] = []
     for (;;) {
-      const r = await request('memory_find', {
+      const r = await request(notes?'memory_find':'workflow_find', {
         query: query.value,
         status: status.value,
         offset: list.length,
@@ -59,12 +60,12 @@ async function refresh() {
       if (!r.items.length || list.length >= r.total) break
     }
     rows.value = list
-    if (mode.value === 3) runs.value = await request('runs')
+
   } catch (e) {
     issue.value = errorMessage(e)
   }
 }
-watch([query, status, mode], () => {
+watch([query, status], () => {
   selected.value = []
   refresh()
 })
@@ -94,11 +95,6 @@ async function applyBatch(action: string) {
     issue.value = errorMessage(e)
   }
 }
-async function useTemplate(id: string) {
-  const t = await request('workflow_help', { template: id })
-  create('workflow')
-  edit({ ...current.value, title: t.title, when: t.when, definition: t.definition })
-}
 async function checkPlan() {
   try {
     validation.value = await request('validate', { definition: JSON.parse(definition.value) })
@@ -118,32 +114,32 @@ async function loadNotes() {
   allNotes.value = items
 }
 onMounted(() => {
-  request('workflow_help').then((v) => (templates.value = v.templates))
+
   refresh()
   timer = setInterval(async () => {
     try {
       const latest = await request('active')
-      active.value = latest.active
-      autoLearn.value = latest.autoLearn
+
       if (latest.generation !== generation.value && !current.value) {
         generation.value = latest.generation
         await refresh()
       }
     } catch {
-      active.value = undefined
+      return
     }
   }, 1200)
 })
 onUnmounted(() => clearInterval(timer))
 function edit(r: Item) {
   if (r.kind === 'workflow') {
-    void loadNotes()
+    if(hasMemory.value)void loadNotes().catch(()=>{allNotes.value=[]})
     r.memoryIds ??= []
+    r.header ??= 'name: '+(r.skillName||'skill-'+crypto.randomUUID().slice(0,8))+'\ndescription: '+JSON.stringify(r.when||r.title||'')
   }
   validation.value = undefined
   current.value = r
-  definition.value = JSON.stringify(
-    r.definition ?? { schemaVersion: 1, steps: [{ op: 'return', fields: [] }] },
+  definition.value = !r.definition ? '' : JSON.stringify(
+    r.definition,
     null,
     2,
   )
@@ -196,7 +192,7 @@ function payload() {
       .map((t) => t.trim())
       .filter(Boolean),
     scope: r.scope || undefined,
-    when: r.when,
+    when: r.kind==='memory'?r.when:undefined,
     avoid: r.avoid,
     favorite: !!r.favorite,
     type: r.type,
@@ -204,7 +200,7 @@ function payload() {
     note: r.note,
     ...(r.kind === 'memory'
       ? { body: r.body }
-      : { guide: r.body, definition: JSON.parse(definition.value), memoryIds: r.memoryIds }),
+      : { markdown: skillMarkdown(r), definition: definition.value.trim()?JSON.parse(definition.value):null, memoryIds: r.memoryIds }),
   }
 }
 async function save(draft: boolean) {
@@ -238,17 +234,20 @@ async function manage(r: Item, action: string) {
     issue.value = errorMessage(e)
   }
 }
-function download() {
+function skillMarkdown(r:Item){
+  return '---\n'+r.header+'\n---\n'+(r.body||'')
+}
+function download(bundle=false) {
   try {
     const r = current.value!,
       a = document.createElement('a')
     const markdown = r.kind === 'memory'
     a.href = URL.createObjectURL(
-      new Blob([markdown ? r.body : JSON.stringify({ schemaVersion: 1, kind: r.kind, data: payload() }, null, 2)], {
+      new Blob([markdown ? r.body : !bundle ? skillMarkdown(r) : JSON.stringify({ schemaVersion: 1, kind: r.kind, data: payload() }, null, 2)], {
         type: 'text/plain',
       }),
     )
-    a.download = (r.title || '无标题') + (markdown ? '.md' : '.json')
+    a.download = !markdown&&!bundle?'SKILL.md':(r.title || '无标题') + (markdown ? '.md' : '.json')
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   } catch (e) {
@@ -261,15 +260,21 @@ async function importFile() {
   try {
     if (f.size > 1000000) throw Error('文件太大')
     const body = await f.text()
-    if (f.name.endsWith('.md')) {
+    if (notes){
+      if(!/\.md$/i.test(f.name)||/^skill\.md$/i.test(f.name))throw Error('请在工作流拓展导入技能')
       create('memory')
-      edit({ ...current.value, body, title: f.name.slice(0, -3) })
+      edit({...current.value,body,title:f.name.slice(0,-3)})
+    }else if (/^skill\.md$/i.test(f.name)||(/\.md$/i.test(f.name)&&/^---\r?\n/.test(body)&&/^name:/m.test(body))) {
+      const parsed=await request('parseSkill',{markdown:body})
+      create('workflow')
+      edit({...current.value,header:parsed.header,title:parsed.skillName,body:parsed.guide})
     } else {
       const item = JSON.parse(body)
       if (item.schemaVersion !== 1 || item.kind !== 'workflow' || !item.data?.definition)
         throw Error('不支持的工作流文件')
       create('workflow')
-      edit({ ...item.data, id: undefined, revision: undefined, kind: 'workflow', body: item.data.guide || '' })
+      const parsed=item.data.markdown?await request('parseSkill',{markdown:item.data.markdown}):{}
+      edit({ ...item.data,header:parsed.header, id: undefined, revision: undefined, kind: 'workflow', body: parsed.guide||item.data.guide || '' })
     }
   } catch (e) {
     issue.value = errorMessage(e)
@@ -279,27 +284,14 @@ async function importFile() {
 </script>
 <template>
   <section class="learn scroll-y">
-    <SideHeader title="快速响应与记忆" subtitle="本地执行工作流 · 跨重启保留经验">
-      <button v-if="extensionSettings === 'learning'" @click="emit('back')">返回拓展</button>
-      <button v-else @click="refresh">刷新</button>
+    <SideHeader :title="notes?'长期记忆':'工作流（SKILL）'" :subtitle="notes?'偏好、事实和经验 · 本机保存':'标准 SKILL.md · 按需读取步骤'" >
+      <button @click="refresh">刷新</button>
     </SideHeader>
     <div class="content">
-      <div v-if="active" class="card">
-        <b>{{ active.state }} · {{ active.step }}</b> {{ active.hits }} 次命中
-        <button @click="request('cancel', { runId: active.runId })">停止</button>
-      </div>
       <p v-if="issue" role="alert">{{ issue }}</p>
       <template v-if="!current">
-        <label v-if="extensionSettings === 'learning'"
-          ><input type="checkbox" v-model="autoLearn" @change="request('autoLearn', { enabled: autoLearn })" />允许 AI
-          新建和更新本地记忆与工作流</label
-        >
-        <nav>
-          <button v-for="(m, i) in modes" :key="m" :class="{ selected: mode === i }" @click="mode = i">{{ m }}</button>
-        </nav>
-        <template v-if="mode !== 3">
           <div class="row">
-            <input v-model="query" type="search" placeholder="搜索标题、标签和正文" aria-label="搜索记忆与工作流" />
+            <input v-model="query" type="search" :placeholder="notes?'搜索记忆':'搜索技能'" />
           </div>
           <div class="row">
             <select v-model="category">
@@ -315,14 +307,10 @@ async function importFile() {
             </select>
           </div>
           <div class="row">
-            <button class="primary" @click="create('memory')">＋ 记忆</button
-            ><button @click="create('workflow')">＋ 工作流</button> <button @click="file?.click()">导入</button
+            <button v-if="notes" class="primary" @click="create('memory')">＋ 记忆</button
+            ><button v-if="!notes" @click="create('workflow')">＋ 技能</button> <button @click="file?.click()">导入</button
             ><input ref="file" type="file" hidden accept=".md,.json" @change="importFile" />
           </div>
-          <details v-if="templates.length && mode !== 1">
-            <summary>从内置模板创建</summary>
-            <button v-for="t in templates" :key="t.id" :title="t.when" @click="useTemplate(t.id)">{{ t.title }}</button>
-          </details>
           <div v-if="selected.length" class="card">
             <small>已选 {{ selected.length }} 条</small>
             <div class="row">
@@ -343,7 +331,7 @@ async function importFile() {
           <article v-for="r in filtered" :key="r.id" class="card">
             <input type="checkbox" v-model="selected" :value="r.id" :aria-label="'选择 ' + r.title" />
             <small
-              >{{ r.kind === 'memory' ? '纯记忆' : '工作流' }} · {{ r.category }} · v{{ r.revision }}
+              >{{ r.kind === 'memory' ? '记忆' : '技能' }} · {{ r.category }} · v{{ r.revision }}
               {{ ({ trash: '回收站', archived: '归档', draft: '草稿' } as Item)[r.status] }}
               {{ r.stale ? '待复核' : '' }}</small
             >
@@ -364,15 +352,7 @@ async function importFile() {
               >
             </div>
           </article>
-          <p v-if="!filtered.length">暂无匹配条目。可先记下一条技巧，无需编写工作流。</p>
-        </template>
-        <template v-else
-          ><p v-if="!runs.length">暂无运行记录</p>
-          <details v-for="r in runs" :key="r.runId" class="card">
-            <summary>{{ r.title }} · {{ r.state }} · {{ r.ms }} ms</summary>
-            <pre>{{ JSON.stringify(r, null, 2) }}</pre>
-          </details></template
-        >
+          <p v-if="!filtered.length">暂无匹配条目。</p>
       </template>
       <template v-else>
         <div class="row">
@@ -380,8 +360,9 @@ async function importFile() {
             @click="backToList"
           >
             ‹ 列表</button
-          ><b>{{ current.kind === 'memory' ? '纯记忆' : '工作流' }}</b
-          ><button @click="download">导出</button>
+          ><b>{{ current.kind === 'memory' ? '记忆' : '技能' }}</b
+          ><button @click="download()">{{ current.kind==='memory'?'导出':'导出 SKILL.md' }}</button>
+          <button v-if="current.kind==='workflow'&&definition" @click="download(true)">含响应 JSON</button>
         </div>
         <label>标题<input v-model="current.title" placeholder="可从正文生成" /></label>
         <div class="row">
@@ -407,7 +388,8 @@ async function importFile() {
             </option>
           </select></label
         >
-        <label>何时使用<input v-model="current.when" /></label
+        <label v-if="current.kind==='workflow'">SKILL.md · YAML 头<textarea v-model="current.header" rows="4" spellcheck="false"></textarea></label>
+        <label v-else>何时使用<input v-model="current.when" /></label
         ><label>不适用条件<input v-model="current.avoid" /></label>
         <label
           >{{ current.kind === 'memory' ? '记忆正文' : '调用指南' }} · Markdown<textarea
@@ -433,17 +415,18 @@ async function importFile() {
             <pre>{{ previousJson }}</pre>
           </template>
         </div>
-        <label v-if="current.kind === 'workflow'"
-          >工作流定义 · JSON<textarea v-model="definition" rows="12" spellcheck="false"></textarea>
-        </label>
+        <details v-if="!notes && (hasFast||definition)">
+          <summary>可选快速响应 · JSON</summary>
+          <textarea v-model="definition" rows="10" spellcheck="false" aria-label="快速响应定义"></textarea>
+        </details>
         <template v-if="current.kind === 'workflow'">
-          <details>
+          <details v-if="hasMemory">
             <summary>引用纯记忆 · {{ current.memoryIds?.length || 0 }}</summary>
             <label v-for="n in allNotes" :key="n.id"
               ><input type="checkbox" v-model="current.memoryIds" :value="n.id" />{{ n.title }}</label
             >
           </details>
-          <button @click="checkPlan">只读预检 · 不执行</button>
+          <button v-if="hasFast&&definition" @click="checkPlan">只读预检 · 不执行</button>
           <div v-if="validation" class="card">
             {{ validation.count }} 个步骤 · {{ validation.writes ? '会操作网页' : '只读' }} ·
             {{ validation.timeoutMs / 1000 }} 秒上限

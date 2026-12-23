@@ -2,10 +2,9 @@
 import { computed, ref } from 'vue'
 import { formatBytes } from '@shared/media'
 import type { Acceleration, TranscribeModelId } from '@shared/types'
-import SideHeader from './SideHeader.vue'
+import { enabled } from '@shared/extensions'
 import { decoderInstall, errorMessage, store, toast, updateSettings } from '../../store'
 
-defineEmits<{back: []}>()
 const api = window.api
 const gpu = computed(() => store.transcribe.acceleration)
 const modes: Record<Acceleration, string> = { auto: '自动', cpu: '仅 CPU', directml: 'DirectML', cuda: 'CUDA', coreml: 'Core ML' }
@@ -13,6 +12,14 @@ const busy = computed(() => gpu.value?.installing || store.transcribe.jobs.some(
 async function changeDevice(mode: Acceleration, install = false) {
   try { await api.invoke('transcribe.acceleration', mode, install) }
   catch (e) { toast('error', errorMessage(e)) }
+}
+const pendingRuntime = ref<Acceleration | null>(null)
+async function removeRuntime(id: Acceleration) {
+  pendingRuntime.value = null
+  try {
+    await api.invoke('settings.removeAcceleration', id)
+    toast('success', modes[id] + ' 运行库已删除')
+  } catch (e) { toast('error', errorMessage(e)) }
 }
 const selected = computed(() => store.transcribe.models.find(m => m.id === store.transcribe.selectedModel))
 
@@ -97,17 +104,15 @@ async function autoDetectFfmpeg(): Promise<void> {
 </script>
 
 <template>
-  <section class="settings-view scroll-y">
-    <SideHeader title="视频理解" subtitle="转写模型与下载设置">
-      <button class="text-btn" @click="$emit('back')">返回拓展</button>
-    </SideHeader>
+  <section class="video-preferences">
+
 
     <div v-if="settings" class="content">
       <section class="group">
         <h3>转写模型</h3>
         <div v-if="gpu" class="asr-hardware">
           <label class="row">硬件加速
-            <select class="select" aria-label="硬件加速" :value="gpu.mode" :disabled="busy"
+            <select class="select" aria-label="硬件加速" :value="gpu.mode" :disabled="busy || !enabled(store.settings,'video')"
               @change="changeDevice(($event.target as HTMLSelectElement).value as Acceleration)">
               <option value="auto">自动</option>
               <option value="cpu">仅 CPU</option>
@@ -115,11 +120,23 @@ async function autoDetectFfmpeg(): Promise<void> {
             </select>
           </label>
           <p class="tip" aria-live="polite">{{ gpu.status || (gpu.mode === 'cpu' ? '仅使用本机处理器。' : '使用已安装的后端，不可用时回退 CPU。') }}</p>
-          <p v-if="gpu.installed.length" class="tip">已安装 {{ gpu.installed.map(id => modes[id]).join('、') }}</p>
+          <div v-for="id in gpu.installed" :key="id" :data-runtime="id">
+            <div class="row">
+              <span>已安装 {{ modes[id] }}</span>
+              <button class="btn" :disabled="busy" :aria-label="'删除 ' + modes[id] + ' 运行库'" @click="pendingRuntime = id">删除</button>
+            </div>
+            <template v-if="pendingRuntime === id">
+              <p class="tip">仅删除本应用的 {{ modes[id] }} 运行库，保留系统驱动、模型和转写记录。{{ gpu.mode === id ? '删除后切回自动模式。' : '' }}</p>
+              <div class="row">
+                <button class="btn" @click="pendingRuntime = null">取消</button>
+                <button class="btn btn-danger" :disabled="busy" @click="removeRuntime(id)">确认删除</button>
+              </div>
+            </template>
+          </div>
           <progress v-if="gpu.installing" aria-label="运行库安装中"></progress>
           <template v-for="id in gpu.devices" :key="id">
             <button v-if="!gpu.installed.includes(id) && (gpu.mode === 'auto' || gpu.mode === id)"
-              class="btn" :disabled="busy" @click="changeDevice(id, true)">安装并使用 {{ modes[id] }}</button>
+              class="btn" :disabled="busy || !enabled(store.settings,'video')" @click="changeDevice(id, true)">安装并使用 {{ modes[id] }}</button>
           </template>
           <p v-if="gpu.mode !== 'cpu'" class="tip">按需从 PyPI 安装，需 Python 3.10–3.12 和 pip。沿用现有模型。小模型用 CPU 可能更快。</p>
           <p v-if="gpu.devices.includes('cuda') && ['cuda','auto'].includes(gpu.mode)" class="tip">CUDA 需 NVIDIA 显卡及本机 CUDA 12、cuDNN 9。Windows 可优先用 DirectML。</p>
@@ -129,7 +146,7 @@ async function autoDetectFfmpeg(): Promise<void> {
           <template v-if="!store.transcribe.decoder">
             <p v-if="decoderInstall.error" role="alert">{{ decoderInstall.error }}</p>
             <div class="row">
-              <button class="btn btn-primary install-decoder" :disabled="!!decoderInstall.progress" @click="installDecoder">
+              <button class="btn btn-primary install-decoder" :disabled="!!decoderInstall.progress || !enabled(store.settings,'video')" @click="installDecoder">
                 {{ decoderInstall.progress || (decoderInstall.error ? '重试下载 FFmpeg' : '下载 FFmpeg') }}
               </button>
               <button class="btn" :disabled="!!decoderInstall.progress" @click="chooseFfmpeg">选择本机程序</button>
@@ -147,6 +164,9 @@ async function autoDetectFfmpeg(): Promise<void> {
           <div class="row">
             <div class="field-label">
               <strong>{{ model.label }}</strong>
+              <span v-if="model.id==='sensevoice'" class="recommended">
+                <i v-if="!store.transcribe.models.some(m=>m.ready&&!m.downloading)" class="fa-solid fa-triangle-exclamation"></i> 推荐
+              </span>
               <span class="tip">
                 <template v-if="!model.ready && (model.received || model.downloading)">{{ formatBytes(model.received) }} / </template>
                 {{ formatBytes(model.sizeBytes) }}
@@ -167,7 +187,7 @@ async function autoDetectFfmpeg(): Promise<void> {
               :aria-label="'删除 ' + model.label" @click="pendingDelete = model.id">删除</button>
           </div>
           <div v-if="model.ready && pendingDelete === model.id" class="row" role="group" aria-label="确认删除模型">
-            <span class="tip">删除 {{ model.label }}？已生成的转写记录会保留。</span>
+            <span class="tip">删除 {{ model.label }}？已生成的转写记录会保留。<template v-if="enabled(store.settings,'video')&&store.transcribe.models.filter(m=>m.ready).length===1">删除最后一款模型会关闭视频理解并停止相关任务。</template></span>
             <button class="btn cancel-delete" @click="pendingDelete = null">取消</button>
             <button class="btn btn-danger confirm-delete" @click="modelAction('settings.deleteModel', model.id)">确认删除</button>
           </div>
@@ -253,3 +273,8 @@ async function autoDetectFfmpeg(): Promise<void> {
 </template>
 
 <style scoped src="./settings.css"></style>
+
+<style scoped>
+.recommended{display:inline-flex;align-items:center;gap:4px;margin-left:5px;padding:2px 6px;font-size:11px;font-weight:600;border-radius:5px;color:var(--accent);background:var(--accent-soft)}
+.recommended i{color:var(--warning)}
+</style>

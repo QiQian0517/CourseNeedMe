@@ -1,3 +1,4 @@
+import {parseSkill} from './workflows/skill'
 import { Approvals } from './approval'
 import { bulkKeys, permissionKeys, permissions, type Mode, type Modes, type Permission } from '../../shared/permissions'
 import { isGameFrame } from '../classic'
@@ -246,16 +247,33 @@ export class Automation {
   private workflowGuard=new AsyncLocalStorage<()=>void>()
   private library?:LearningLibrary
   private get learning(){
-    if(!this.deps.settings.enabled('learning'))throw Error('EXTENSION_DISABLED')
-    return this.library??=new LearningLibrary(join(app.getPath('userData'),'learning'))
+    return this.library??=new LearningLibrary(join(app.getPath('userData'),'learning'),id=>this.deps.settings.enabled(id))
   }
-  learningRequest(name:string,args:Record<string,any>,local=false):any{
+  writingPreference(id:'memory'|'skill',allow?:boolean){
+    if(!['memory','skill'].includes(id)||(allow!==undefined&&typeof allow!=='boolean'))throw Error('无效拓展设置')
+    return this.learning.config(allow,id).autoLearn
+  }
+  panelRequest(id:'memory'|'skill'|'fast_response',name:string,args:Record<string,any>){
+    if(!this.deps.settings.enabled(id))throw Error('EXTENSION_DISABLED')
+    if(id!=='fast_response'){
+      if(name==='active'||name==='autoLearn')return this.learning.config(name==='active'?undefined:args.enabled,id)
+      if(name==='purge'){
+        if(this.learning.lookup(args.id).kind!==(id==='skill'?'workflow':'memory'))throw Error('条目类型不符')
+        return this.learning.purge(args.id,args.revision)
+      }
+    }
+    if(ownerOfTool(name)?.id!==id && !(id==='skill'&&name==='parseSkill') &&
+       !(id==='fast_response'&&['validate','active','cancel','runs'].includes(name)))throw Error('拓展接口不匹配')
+    if(name==='memory_find')args.kind='memory'
+    return this.learningRequest(name,args,true)
+  }
+  private learningRequest(name:string,args:Record<string,any>,local=false):any{
     if(name==='workflow_fast_response'){
       const a=args
       const options={
-        next:'先 memory_find({tab})。在计时开始前准备流程。无需翻阅模板，传 region、color、action 可直接生成定义。workflow_validate({tab,definition}) 只校验不执行，valid=true 再 workflow_run({tab,definition})。workflow_status({runId}) 和 workflow_result({runId}) 不带 tab。超时先核对画面与条件，不要复用过期坐标。验证后 memory_save 记经验，workflow_save 保存可复用定义。',
+        next:'fast_response({op:"validate",args:{tab,definition}}) 校验，valid=true 后 op=run，随后 status、result 只传 args.runId。捕捉瞬间先监听再触发。',
         visual:'单个可区分色块：传 region:{x,y,width,height,unit:百分比用percent或像素用px},color:#RRGGBB，默认 observe。只在确认命中唯一且授权点击时指定 action=click。返回定义只监听一次。多个同色物体不能点击平均中心，按候选区分开监听。mode=locate 可同帧试测多个颜色，查看匹配像素、区域占比和视口中心，不会执行点击。',
-        more:'DOM 出现查 workflow_help({template:"builtin-1"})，颜色监听 builtin-4，表格 builtin-5。重复任务用有界 while，先监听再触发，设置超时与退出条件。'
+        more:'DOM 出现查 fast_response({op:"help",args:{template:"builtin-1"}})，颜色监听 builtin-4，表格 builtin-5。重复任务用有界 while，先监听再触发，设置超时与退出条件。'
       }
       if(!a.region || !a.color)return options
       const watch={id:'target',source:'color',region:a.region,color:a.color,tolerance:a.tolerance,
@@ -274,16 +292,18 @@ export class Automation {
         nodes:'{op,as}。call(tool,args),if(test,then,elif,else),while(test,body,maxIterations),forEach(items,body),break,continue,wait(watch,timeoutMs),all/race(watches),set(key,value),timer(key,ms),awaitTimer(key),sleep(ms),mark(key),capture(region),freeze(buffer,postMs),extract(source,path,fields,column,aggregate),compute(code,input),emit/return(fields 或 value),invoke(workflow,revision,inputs),fail。',
         conditions:'{eq:[{ref:"inputs.name"},"A"]}，支持 ne lt gt lte gte contains in match exists truthy all any not。引用仅通过 {ref:"变量.路径"}。先校验再运行，不保存临时句柄。'}
     }
+    if(local&&name==='parseSkill')return parseSkill(args.markdown)
     if(local&&name==='validate')return compile(args.definition,undefined,n=>this.visible(n),(id,rev)=>this.learning.lookup(id,rev).definition)
-    if(local&&name==='active')return {active:this.workflows.status()??null,...this.learning.config()}
-    if(local&&name==='autoLearn')return this.learning.config(args.enabled)
-    if(local&&name==='purge')return this.learning.purge(args.id,args.revision)
+    if(local&&name==='active')return {active:this.workflows.status()??null,generation:this.learning.generation}
     if(local&&name==='cancel')return this.workflows.read('workflow_cancel',args,this.browser.window!.webContents)
     if(local&&name==='runs')return this.learning.runs()
     if(!/^(memory|workflow)_(find|get|save|manage)$/.test(name))throw Error('未知操作')
     const a=local?parseTool(name,args):args
+    if(name==='memory_find'&&!this.deps.settings.enabled('skill'))a.kind='memory'
     if(!local&&a.tab&&name.endsWith('_find'))a.scope=new URL(this.context(a.tab).wc.getURL()).hostname
-    if(name==='workflow_save'&&!a.draft){
+    if(name==='workflow_save'&&!a.definition&&!a.markdown)throw Error('请提供 SKILL.md 或可执行定义')
+    if(name==='workflow_save'&&a.definition===null){a.capabilities=[];a.writes=false}
+    if(name==='workflow_save'&&a.definition&&!a.draft){
       const plan=compile(a.definition,undefined,n=>this.visible(n),(id,rev)=>this.learning.lookup(id,rev).definition)
       a.capabilities=plan.required
       a.writes=plan.writes
@@ -337,10 +357,13 @@ export class Automation {
         this.mouse.release()
         this.keyboard.release()
       }
-    },()=>{
-      this.workflows.clear()
-      this.library?.close()
-      this.library=undefined
+    },id=>{
+      if(id==='fast_response')this.workflows.clear()
+      if(id==='skill'&&this.workflows.active?.a.id)this.workflows.stop()
+      if(!(['memory','skill','fast_response'] as const).some(key=>deps.settings.enabled(key))){
+        this.library?.close()
+        this.library=undefined
+      }
     })
     this.extra=new Set(deps.settings.readExtraPermissions())
     this.ask=new Set(deps.settings.readAsk())
@@ -923,10 +946,10 @@ export class Automation {
     if(['workflow_status','workflow_cancel','workflow_result'].includes(name)&&this.visible(name)){
       const result=await this.workflows.read(name,a,this.browser.window!.webContents)
       if(name==='workflow_result' && !this.pauseReason && !a.compact && !a.artifact && !a.eventId &&
-          result.done && this.learning.config().autoLearn && ['completed','failed','timed_out'].includes(result.state)) {
+          result.done && this.deps.settings.enabled('memory') && this.learning.config().autoLearn && ['completed','failed','timed_out'].includes(result.state)) {
         return {...result,learningHint:result.state==='completed'
-          ? '执行结束不代表目标达成。核实页面结果后，若有新经验，结束前用 memory_find 查重，再 memory_save({body:适用场景、有效做法、踩坑与验证结果})，验证可复用的流程用 workflow_save 保存。'
-          : '检查失败原因。可复现的坑用 memory_find 查重，再 memory_save 记录条件和纠正方法，不保存隐私或临时句柄。'}
+          ? '执行结束不代表目标达成。核实页面结果后，若有新经验，结束前用 memory 查重并保存经验，复用步骤由 skill 保存。'
+          : '检查失败原因。可复现的坑用 memory 查重，再用 save 记录条件和纠正方法，不保存隐私或临时句柄。'}
       }
       return result
     }
@@ -1061,7 +1084,7 @@ export class Automation {
     const children=frame.framesInSubtree.filter(f=>f!==frame&&site(f.url))
     const check=()=>{
       this.check(g)
-      if(service!==this.api||wc.getURL()!==origin||wc.mainFrame!==frame||!this.deps.settings.enabled('learning'))throw Error('STALE_DOCUMENT')
+      if(service!==this.api||wc.getURL()!==origin||wc.mainFrame!==frame||!this.deps.settings.enabled('fast_response'))throw Error('STALE_DOCUMENT')
     }
     const dom=async(op:string,args:any,index=-1)=>{
       if(op!=='dispose')check()
@@ -1147,12 +1170,16 @@ export class Automation {
       a.scope=new URL(g.wc.getURL()).hostname
       return this.workflows.start(name,a,this.learning,n=>this.visible(n),key=>this.workflowHost(g,key))
     }
-    if(ownerOfTool(name)?.id==='learning')return this.learningRequest(name,a)
+    if(['memory','skill','fast_response'].includes(ownerOfTool(name)?.id??''))return this.learningRequest(name,a)
     if(name==='image_get')return this.sheets.get(a)
     if(name==='image_sheet')return this.sheets.make(this.browser.window!.webContents,a.imageIds,a.tileWidth)
     const { transcribe, downloads, registry } = this.deps
     const entry = extensions.find(e => entryName(e.id) === name)
     if (entry) {
+      if(entry.id==='video'&&!this.native.videoReady()){
+        return {id:entry.id,name:entry.name,enabled:false,canEnable:false,code:'MODEL_REQUIRED',
+          hint:'缺少必要组件，请用户在拓展 → 视频理解 → 设置下载任意一款转写模型，推荐 SenseVoice。'}
+      }
       if (a.action === 'enable') {
         if(once!=='extensions' && this.ask.has('extensions'))return ask('extensions','开启拓展：'+entry.name)
         if (once!=='extensions' && !this.extensionsAllowed) throw Error('用户未授权开启拓展，请用户在拓展页手动开启')

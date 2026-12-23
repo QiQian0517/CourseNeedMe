@@ -314,8 +314,9 @@ export class TranscribeManager {
   }
 
   /** 没有任务在转写、又有任务在等时，开始转写下一个。 */
+  private removingRuntime = false
   private pump(): void {
-    if (this.current || this.closed) return
+    if (this.current || this.closed || this.removingRuntime) return
     const job = this.jobs.find((item) => item.status === 'waiting')
     if (job) void this.run(job)
   }
@@ -603,6 +604,20 @@ export class TranscribeManager {
     if (this.closed || !this.recognizer) return
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.idleTimer = setTimeout(() => { if (!this.current) this.releaseRecognizer() }, IDLE_RELEASE_MS)
+  }
+
+  async removeAcceleration(mode: Acceleration): Promise<void> {
+    if (this.current || this.hardware.state().installing) throw Error('请等待当前任务结束')
+    if (mode === 'auto' || mode === 'cpu') throw Error('请选择硬件后端')
+    this.removingRuntime = true
+    try {
+      this.releaseRecognizer()
+      await this.hardware.remove(mode)
+      this.queueSave()
+    } finally {
+      this.removingRuntime = false
+      this.pump()
+    }
   }
 
   async acceleration(mode: Acceleration, install: boolean): Promise<void> {

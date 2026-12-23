@@ -12,7 +12,7 @@ require('./learning-harness.cjs')(async ({assert,raw,js,tab,run,wait,page})=>{
     assert(definition)
     await raw('workflow_validate',{tab,definition})
     const result=await run(definition)
-    assert.match(result.learningHint,/memory_save/)
+    assert.match(result.learningHint,/memory/)
     assert.equal(await js('window.clicks'),action==='click'?1:0,JSON.stringify(result).slice(0,450))
   }
   const percent={x:0,y:0,width:100,height:100,unit:'percent'}
@@ -53,6 +53,6 @@ require('./learning-harness.cjs')(async ({assert,raw,js,tab,run,wait,page})=>{
   await wait(1550)
   const s=await raw('browser_screenshot',{tab})
   assert(s.timingHint.sinceScreenshotMs>=1500)
-  assert.match(s.timingHint.next,/workflow_fast_response/)
+  assert.match(s.timingHint.next,/fast_response/)
   assert(!(await raw('browser_screenshot',{tab})).timingHint)
 },true)

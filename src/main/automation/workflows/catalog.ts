@@ -60,6 +60,15 @@ const start = {
 const runId = { runId: id, compact: z.boolean().optional() }
 export function learningTools<T>(tool: (description: string, shape: z.ZodRawShape) => T) {
   return {
+    memory: tool('长期记忆。find 按 query 或 tab 查偏好、事实和踩坑记录，get 按 id 读详情，save 写 body，manage 整理。仅存笔记，不执行操作。例 {op:"find",args:{query:"偏好"}}。', {
+      op:z.enum(['find','get','save','manage']).default('find'),args:data.default({}),schema:z.boolean().optional(),
+    }),
+    skill: tool('可复用工作流。find 搜索，get 按 id 读取 SKILL.md，save 传 markdown（含 name 和 description 的 YAML 头及 Markdown 步骤），manage 整理。附加 definition 可交给 fast_response。', {
+      op:z.enum(['find','get','save','manage']).default('find'),args:data.default({}),schema:z.boolean().optional(),
+    }),
+    fast_response: tool('限时或动态目标直接调用。本地监听与执行，空参数看方案。prepare 生成，help 查模板，validate/run 传 tab 和 definition 或 id，status/result/cancel 传 runId。例 {op:"status",args:{runId:"…"}}。', {
+      op:z.enum(['prepare','help','validate','run','status','result','cancel']).default('prepare'),args:data.default({}),schema:z.boolean().optional(),
+    }),
     workflow_fast_response: tool('快速响应入口。限时、重复、目标消失或第一次来不及时立即调用。空参数看本地方案，传 region 和 color 生成工作流，只生成不点击。', {
       region: z.object({
         x:z.number().nonnegative(), y:z.number().nonnegative(),
@@ -91,7 +100,8 @@ export function learningTools<T>(tool: (description: string, shape: z.ZodRawShap
     workflow_get: tool('查看流程指南、定义、历史版本或单独章节。', get),
     workflow_save: tool('将可复用步骤保存为工作流版本。guide 是适用指南，memoryIds 可引用纯记忆。', {
       ...meta,
-      definition: data,
+      definition: data.nullable().optional(),
+      markdown:z.string().max(280000).optional(),
       guide: z.string().max(250000).optional(),
       memoryIds: z.array(id).max(50).optional(),
     }),

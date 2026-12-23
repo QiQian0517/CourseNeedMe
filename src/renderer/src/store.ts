@@ -133,6 +133,12 @@ export function persistUi(): void {
 /** 切换侧边栏页面。与 VS Code 一致：再次点击当前页面的图标会收起侧边栏。 */
 export const extensionSettings = ref<ExtensionId | null>(null)
 export const activePanels = computed(() => extensionPanels.filter(p => enabled(store.settings, p.owner)))
+export const videoPages = computed(() => activePanels.value.filter((p):p is typeof p & {id:keyof typeof videoCounts.value}=>p.owner==='video'))
+export const videoCounts = computed(() => ({
+  videos:store.videos.items.length,
+  downloads:activeDownloads.value.length,
+  transcribe:activeTranscriptions.value.length
+}))
 export const videoEnabled = computed(() => enabled(store.settings, 'video'))
 function accessible(view: SidebarView): boolean {
   return !extensionPanels.some(p => p.id === view && !enabled(store.settings, p.owner))
@@ -231,7 +237,6 @@ export async function initStore(): Promise<void> {
     api.on('settings', (payload) => {
       store.settings = payload
       if (!accessible(store.view)) store.view = 'extensions'
-      if (extensionSettings.value && !enabled(payload, extensionSettings.value)) extensionSettings.value = null
     })
     api.on('decoderProgress', ({ status, received, total }) => {
       Object.assign(decoderInstall, { progress: status, received, total })

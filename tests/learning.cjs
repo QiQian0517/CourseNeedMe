@@ -2,7 +2,7 @@ require('./learning-harness.cjs')(async (ctx) => {
   const { assert, fs, path, wait, dir, ui, view, ai, raw, base, headers } = ctx
   const phase = process.argv.at(-1)
   const list = async () => (await (await fetch(base, { headers })).json()).map((t) => t.name)
-  const library = (name, a) => ui('learning.request', name, a)
+  const library = (name, a) => ui(name.startsWith('workflow_')?'skill.request':'memory.request', name, a)
   if (phase === 'create') {
     const a = await raw('memory_save', {
       body: '等待画布停稳再选择角度',
@@ -15,12 +15,12 @@ require('./learning-harness.cjs')(async (ctx) => {
     assert.equal(b.revision, 2)
     await assert.rejects(() => raw('memory_save', { id: a.id, body: '重复提交', expectedRevision: 1 }))
     await assert.rejects(() => raw('memory_save', { body: 'Bearer ' + 'a'.repeat(24) }))
-    await ui('extensions.set', 'learning', false)
-    assert(!(await list()).includes('memory_save'))
+    for(const id of ['memory','skill','fast_response'])await ui('extensions.set',id,false)
+    assert(!(await list()).some(n=>['memory','skill','fast_response'].includes(n)))
   } else if (phase === 'disabled') {
     const names = await list()
-    assert(names.includes('extension_learning') && !names.includes('memory_get'))
-    await ui('extensions.set', 'learning', true)
+    assert(['memory','skill','fast_response'].every(n=>names.includes('extension_'+n)) && !names.includes('memory'))
+    for(const id of ['memory','skill','fast_response'])await ui('extensions.set',id,true)
     const r = (await library('memory_find', { query: '画布' })).items[0]
     assert.equal(r.revision, 2)
     assert(r.favorite && r.category === '三维/视角')
@@ -58,7 +58,7 @@ require('./learning-harness.cjs')(async (ctx) => {
     assert.equal((await raw('workflow_status', { runId: job.runId, waitMs: 1000 })).state, 'completed')
     assert.equal((await raw('memory_find', { query: '遥远星系' })).total, 0)
     await ui('ai.change', 'stop')
-    await view("if(!document.querySelector('.learn'))document.querySelector('[title=学习与记忆]').click()")
+    await view("if(!document.querySelector('.learn'))document.querySelector('[title=长期记忆]').click()")
     await wait(500)
     assert(await view("document.querySelector('.learn')?.innerText.includes('等待稳定')"))
   }

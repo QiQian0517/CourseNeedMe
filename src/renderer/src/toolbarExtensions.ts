@@ -14,11 +14,10 @@ const compatible = computed(() => !!classicOrigin.value && enabled(store.setting
 const switching = ref(false)
 async function toggleClassic() {
   const origin = classicOrigin.value
-  if (!origin || switching.value) return
+  if (!origin || switching.value || !enabled(store.settings, 'classic')) return
   const allow = !compatible.value
   switching.value = true
   try {
-    if (!enabled(store.settings, 'classic')) store.settings = await api.invoke('extensions.set', 'classic', true)
     store.settings = await api.invoke('classic.site', origin, allow)
     toast('info', origin + (allow ? ' 已开启兼容模式' : ' 已恢复普通模式'))
   } catch (e) { toast('error', errorMessage(e)) }

@@ -1,3 +1,4 @@
+import {parseSkill,skillDoc,skillName} from './skill.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -42,9 +43,10 @@ function terms(s: string) {
   ].slice(0, 64)
 }
 function info(row: Row) {
-  const { body, definition, ...card } = row
+  const { body, definition, header, ...card } = row
   return {
     ...card,
+    ...(row.kind==='workflow'?{skillName:skillName(row),executable:!!definition}:{}),
     length: body.length,
     summary: body.slice(0, 120),
     requires: row.capabilities ?? definition?.requires ?? [],
@@ -53,24 +55,31 @@ function info(row: Row) {
 }
 export class LearningLibrary {
   private db: DatabaseSync
+  private skills: string
   private notes: string
   private versions: string
   private pending: string
   private rows = new Map<string, Row>()
   private lastScan = 0
   private settings: string
-  private options = { autoLearn: true }
+  private options = { autoLearn: true,autoSkill:true }
+  private enabled:(id:'memory'|'skill'|'fast_response')=>boolean
   generation = 0
-  constructor(root: string) {
+  constructor(root: string, enabled:(id:'memory'|'skill'|'fast_response')=>boolean=()=>true) {
+    this.enabled=enabled
+    this.skills=join(root,'skills')
     this.settings = join(root, 'preferences.json')
     this.notes = join(root, 'memories')
     this.versions = join(root, 'revisions')
     this.pending = join(root, 'pending.json')
-    for (const folder of [root, this.notes, this.versions]) {
+    for (const folder of [root, this.notes, this.versions,this.skills]) {
       mkdirSync(folder, { recursive: true })
       if (lstatSync(folder).isSymbolicLink()) throw Error('无效存储目录')
     }
-    if (existsSync(this.settings)) this.options.autoLearn = JSON.parse(read(this.settings)).autoLearn !== false
+    if (existsSync(this.settings)){
+      const prefs=JSON.parse(read(this.settings))
+      this.options={autoLearn:prefs.autoLearn!==false,autoSkill:(prefs.autoSkill??prefs.autoLearn)!==false}
+    }
     this.db = new DatabaseSync(join(root, 'workflows.sqlite'))
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS versions(id TEXT, rev INTEGER, data TEXT NOT NULL, PRIMARY KEY(id,rev));
@@ -98,14 +107,40 @@ export class LearningLibrary {
       this.commit(rows)
     }
     this.refresh(true)
+
+    if(this.enabled('memory'))this.writeIndex()
   }
-  config(autoLearn?: boolean) {
-    if (typeof autoLearn === 'boolean') {
-      atomic(this.settings, JSON.stringify({ autoLearn }))
-      this.options.autoLearn = autoLearn
+  private writeIndex(){
+    const lines=['# MEMORY','']
+    for(const r of [...this.rows.values()].filter(r=>r.kind==='memory'&&r.status==='active'&&!r.conflict)
+      .sort((a,b)=>Number(b.favorite)-Number(a.favorite)||b.updated-a.updated)){
+      const title=String(r.title).replace(/[\[\]\r\n]/g,' ').slice(0,100)
+      const line='- ['+title+']('+r.id+'.md) · '+[r.type,r.scope,r.when].filter(Boolean).join(' · ').replace(/\s+/g,' ').slice(0,120)
+      if(lines.length>=200||Buffer.byteLength(lines.join('\n')+'\n'+line+'\n')>25000)break
+      lines.push(line)
+    }
+    atomic(join(this.notes,'MEMORY.md'),lines.join('\n')+'\n')
+  }
+  private publishSkill(r:Row,initial=false){
+    const name=skillName(r)
+    if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name))throw Error('无效技能目录')
+    const folder=join(this.skills,name)
+    if(lstatSync(this.skills).isSymbolicLink())throw Error('技能目录无效')
+    mkdirSync(folder,{recursive:true})
+    if(lstatSync(folder).isSymbolicLink())throw Error('技能目录无效')
+    const path=join(folder,'SKILL.md')
+    if(r.status!=='active'){rmSync(path,{force:true});return}
+    if(!initial||!existsSync(path))atomic(path,skillDoc(r))
+  }
+  config(autoLearn?:boolean,kind:'skill'|'memory'='memory'){
+    const key=kind==='skill'?'autoSkill':'autoLearn'
+    if(typeof autoLearn==='boolean'){
+      const next={...this.options,[key]:autoLearn}
+      atomic(this.settings,JSON.stringify(next))
+      this.options=next
       this.generation++
     }
-    return { ...this.options, generation: this.generation }
+    return {autoLearn:this.options[key],generation:this.generation}
   }
   purge(id: string, revision: number) {
     if (!uid.test(id)) throw Error('条目不存在')
@@ -135,7 +170,13 @@ export class LearningLibrary {
     }
     for (const row of rows) this.rows.set(row.id, row)
   }
-  private commit(rows: Row[]) {
+  private commit(rows: Row[], external=false) {
+    for(const row of rows)if(row.kind==='workflow'){
+      const name=skillName(row)
+      if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)||lstatSync(this.skills).isSymbolicLink())throw Error('无效技能目录')
+      const dir=join(this.skills,name)
+      if(existsSync(dir)&&(lstatSync(dir).isSymbolicLink()||!lstatSync(dir).isDirectory()))throw Error('无效技能目录')
+    }
     const journal = JSON.stringify(rows)
     if (Buffer.byteLength(journal) > 1900000) throw Error('请分批处理')
     atomic(this.pending, journal)
@@ -149,12 +190,40 @@ export class LearningLibrary {
       }
     }
     this.index(rows)
+    if(rows.some(r=>r.kind==='memory'))this.writeIndex()
+    if(!external)for(const r of rows)if(r.kind==='workflow')this.publishSkill(r)
     this.generation++
     rmSync(this.pending, { force: true })
+  }
+  private refreshSkills(){
+    if(lstatSync(this.skills).isSymbolicLink())throw Error('技能目录无效')
+    const known=new Map([...this.rows.values()].filter(r=>r.kind==='workflow').map(r=>[skillName(r),r]))
+    for(const r of known.values())if(r.status==='active'&&!existsSync(join(this.skills,skillName(r),'SKILL.md'))){
+      try{this.publishSkill(r,true)}catch{r.conflict=true}
+    }
+    for(const entry of readdirSync(this.skills,{withFileTypes:true})){
+      const old=known.get(entry.name)
+      if(!entry.isDirectory()||entry.isSymbolicLink()){if(old)old.conflict=true;continue}
+      if(old&&old.status!=='active')continue
+      const file=join(this.skills,entry.name,'SKILL.md')
+      if(!existsSync(file))continue
+      try{
+        const markdown=read(file)
+        if(old&&markdown.replace(/\r\n/g,'\n')===skillDoc(old).replace(/\r\n/g,'\n')){old.conflict=false;continue}
+        const {skillName:name,header,guide,when}=parseSkill(markdown)
+        if(name!==entry.name||guide.length>250000)throw Error('无效技能')
+        const row=this.version({...old,id:old?.id??randomUUID(),kind:'workflow',skillName:name,
+          title:old?.title||name,body:guide,header,when,verified:false,source:'外部编辑'},'外部编辑 SKILL.md')
+        safe(row)
+        this.commit([row],true)
+      }catch{if(old)old.conflict=true}
+    }
   }
   refresh(force = false) {
     if (!force && Date.now() - this.lastScan < 2500) return
     this.lastScan = Date.now()
+    if(this.enabled('skill'))this.refreshSkills()
+    if(!this.enabled('memory'))return
     for (const file of readdirSync(this.notes)) {
       const id = file.slice(0, -3)
       if (!file.endsWith('.md') || !uid.test(id)) continue
@@ -204,12 +273,13 @@ export class LearningLibrary {
       revision,
       updated: Date.now(),
       note,
-      hash: digest(JSON.stringify([row.body, row.definition])),
+      hash: digest(JSON.stringify([row.body, row.definition,row.header])),
       conflict: false,
     }
   }
   lookup(id: string, revision?: number): Row {
     const latest = this.rows.get(id)
+    if(latest&&!this.enabled(latest.kind==='workflow'?'skill':'memory'))throw Error('EXTENSION_DISABLED')
     if (!latest) throw Error('条目不存在')
     if (!revision || revision === latest.revision) return latest
     const r = this.db.prepare('SELECT data FROM versions WHERE id=? AND rev=?').get(id, revision)
@@ -243,6 +313,7 @@ export class LearningLibrary {
     }
     for (const r of this.rows.values()) {
       if (
+        !this.enabled(r.kind==='memory'?'memory':'skill') ||
         (a.kind && r.kind !== a.kind) ||
         (a.status !== 'all' && r.status !== (a.status ?? 'active')) ||
         (a.category && r.category !== a.category && !r.category.startsWith(a.category + '/')) ||
@@ -253,7 +324,7 @@ export class LearningLibrary {
       if (!local && r.kind === 'workflow' && r.capabilities?.some((k: string) => a.unavailable?.includes(k))) continue
       if (!local && r.scope && r.scope !== 'global' && r.scope !== a.scope && !a.scope?.endsWith('.' + r.scope))
         continue
-      const title = [r.title, ...(r.tags ?? []), r.category, r.when, r.aliases?.join(' ')].join(' ').toLowerCase()
+      const title = [r.title,r.skillName, ...(r.tags ?? []), r.category, r.when, r.aliases?.join(' ')].join(' ').toLowerCase()
       const body = r.body.toLowerCase()
       const matched = words.filter((w) => title.includes(w) || body.includes(w))
       if (words.length && !matched.length) continue
@@ -290,6 +361,7 @@ export class LearningLibrary {
             : {
                 id: r.id,
                 kind: r.kind,
+                ...(r.kind==='workflow'?{name:skillName(r),description:r.when||r.title,executable:!!r.definition}:{}),
                 title: r.title,
                 revision: r.revision,
                 category: r.category,
@@ -298,7 +370,7 @@ export class LearningLibrary {
                 verified: !!r.verified,
                 when: r.when?.slice(0, 120),
                 avoid: r.avoid?.slice(0, 120),
-                excerpt,
+                excerpt: r.kind==='workflow'?undefined:excerpt,
                 reason,
                 requires: r.capabilities ?? r.definition?.requires ?? [],
                 writes: info(r).writes,
@@ -307,7 +379,7 @@ export class LearningLibrary {
     }
   }
   request(name: string, a: Row, local = false): any {
-    if (!local && !this.options.autoLearn && (name.endsWith('save') || name.endsWith('manage')))
+    if (!local && !(name.startsWith('memory_')?this.options.autoLearn:this.options.autoSkill) && (name.endsWith('save') || name.endsWith('manage')))
       throw Error('用户已关闭自动学习')
     this.refresh(name.endsWith('save') || name.endsWith('manage'))
     const kind = name.startsWith('memory_') ? 'memory' : 'workflow'
@@ -324,13 +396,13 @@ export class LearningLibrary {
       const base = {
         ...info(r),
         references: [...this.rows.values()]
-          .filter((v) => v.memoryIds?.includes(r.id))
+          .filter((v) => this.enabled('skill')&&v.memoryIds?.includes(r.id))
           .map((v) => ({ id: v.id, title: v.title })),
         missing: (r.memoryIds ?? []).filter((id: string) => this.rows.get(id)?.status !== 'active'),
       }
       if (a.part === 'summary') return base
       const sections = r.body.split(/(?=^#{1,6} )/m) as string[]
-      const body = a.section
+      const body = !local&&kind==='workflow'&&a.part==='guide'&&!a.section?skillDoc(r):a.section
         ? (sections.find(
             (s) =>
               s
@@ -343,6 +415,7 @@ export class LearningLibrary {
         limit = a.limit ?? (local ? 1500000 : 4000)
       return {
         ...base,
+        ...(r.kind==='workflow'&&local?{header:r.header}:{}),
         definition: a.part === 'guide' ? undefined : r.definition,
         sections: sections
           .map((s) => s.split('\n')[0])
@@ -360,8 +433,19 @@ export class LearningLibrary {
     }
     if (name.endsWith('_save')) {
       const old = a.id ? prior(a.id) : null
-      const { expectedRevision, guide, draft, note, ...attrs } = a
-      const body = kind === 'memory' ? a.body : (guide ?? old?.body ?? '')
+      const { expectedRevision, guide, draft, note, markdown, ...attrs } = a
+      if(kind==='workflow'&&markdown!==undefined){
+        const parsed=parseSkill(markdown)
+        if(old&&skillName(old)!==parsed.skillName)throw Error('技能名不能更改，请另存新技能')
+        if([...this.rows.values()].some(r=>r.kind==='workflow'&&r.id!==old?.id&&skillName(r)===parsed.skillName)
+          ||(!old&&existsSync(join(this.skills,parsed.skillName,'SKILL.md'))))throw Error('技能名已存在，请使用原 id 和 expectedRevision 更新')
+        attrs.skillName=parsed.skillName
+        attrs.header=parsed.header
+        attrs.when=parsed.when
+        attrs.title=a.title||old?.title||parsed.skillName
+        attrs.body=parsed.guide
+      }
+      const body = kind === 'memory' ? a.body : (attrs.body ?? guide ?? old?.body ?? '')
       const title =
         a.title ||
         old?.title ||
@@ -388,9 +472,10 @@ export class LearningLibrary {
         },
         note ?? '保存',
       )
+      if(kind==='workflow'&&row.header&&parseSkill(skillDoc(row)).when!==row.when)throw Error('请在 SKILL.md 的 description 修改适用条件')
       safe(row)
       const similar = this.find({ kind, query: title, scope: attrs.scope, limit: 3 }, false).items.filter(
-        (r) => r.id !== row.id,
+        (r:Row) => r.id !== row.id,
       )
       this.commit([row])
       return { id: row.id, revision: row.revision, hash: row.hash, similar }

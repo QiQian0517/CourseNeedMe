@@ -1,3 +1,4 @@
+process.env.VD_SMOKE_MODELS ||= require('node:path').resolve('tests/fixtures/models')
 require('./learning-harness.cjs')(async (ctx) => {
   const { assert, wait, ui, base, headers, raw, js, start, result, status, until, run } = ctx
   const bin = require('ffmpeg-static')
@@ -90,7 +91,7 @@ require('./learning-harness.cjs')(async (ctx) => {
   await js("document.querySelector('input').remove();true")
   const active = await start({ steps: [{ op: 'sleep', ms: 8000 }] })
   await until(active.runId, true)
-  await ui('extensions.set', 'learning', false)
+  await ui('extensions.set', 'fast_response', false)
   await assert.rejects(() => status(active.runId))
   const list = await (await fetch(base, { headers })).json()
   assert(!list.some((t) => t.name.startsWith('workflow_') || t.name.startsWith('memory_')))

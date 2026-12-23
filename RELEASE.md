@@ -1,17 +1,16 @@
-## CourseNeedMe v2.5.0
+## CourseNeedMe v2.6.0
 
-### 页内弹窗与 AI 权限管理
+### 长期记忆、工作流与快速响应可独立使用
 
-与 [v2.4.0 相比](https://github.com/QiQian0517/CourseNeedMe/compare/v2.4.0...v2.5.0)，这次主要解决两件事。网页弹窗出现后，AI 能继续操作。遇到敏感步骤时，用户可以只批准当前请求。
+[对比 v2.5.0](https://github.com/QiQian0517/CourseNeedMe/compare/v2.5.0...v2.6.0)
 
-- **网页弹窗留在标签页内**。提示、确认、文本输入、常见下拉选择、日期时间、颜色、离页确认、打印和网站权限请求接入页内界面。AI 继续使用快照、截图、点击和键盘工具。用户审批窗口独立显示，AI 不能替用户点确认。
-- **本地文件上传**。页内选择器支持输入路径、浏览目录和多选。可以只允许一次选择与提交。网站可能立即上传，撤销授权无法收回已提交的文件。
-- **17 项权限集中管理**。在「AI 控制 → 权限管理」展开风险说明。新配置的 16 项常规权限默认询问，可分别关闭、询问或允许，也可批量调整。点总开关的叉恢复批量调整前的设置。单独调整常规权限后退出批量模式。选择跨重启保留。
-- **按操作审批**。普通请求可以始终拒绝、仅拒绝本次、允许一次或改为始终允许。持续授权需要再次确认。摄像头和麦克风独立审批，同时申请时两项均需通过。位置、剪贴板、设备、网络、历史记录、拓展和模型等也可单独管理。
-- **密码和登录**。分别设置已保存密码、AI 提供的密码和邮箱、手机号或第三方登录。人机验证默认禁止，只能改为每次询问，不受批量设置影响。第三方登录和人机验证依靠提示词约束，不能强制阻止普通网页操作。网站要求本人完成的验证仍由用户接管。
-- **HTTP 与 MCP**。通过 `app_status.permissions` 查询设置。收到 `APPROVAL_PENDING` 后每两秒用 `approvalId` 查询结果，避免重复提交。可用 `abandon` 放弃等待。建议重新读取接入说明。
+- **长期记忆**保存偏好和技巧，支持跨重启复用。工作流（SKILL）支持标准 SKILL.md，可只写操作指南，也可附带可执行流程。快速响应负责在本机监听事件并及时执行动作。
+- **独立控制**。三项拓展分别提供侧栏、开关和 AI 写入权限。升级前已关闭学习功能的用户，升级后三项仍关闭。HTTP 和 MCP 工具目录按新入口组织，保留旧版 HTTP 调用兼容。建议重新复制 AI 接入提示词。
+- **侧栏与拓展设置**。AI 控制和拓展固定在顶部，设置和收起固定在底部。空间不足时，多出的拓展收入更多菜单。关闭拓展也能进入齿轮设置。旧版网页兼容关闭时隐藏地址栏按钮，启用站点兼容时刷新页面。
+- **视频理解**。视频、下载和转写合并为一个入口。至少下载一款模型才能开启，缺少模型时齿轮标黄。删除最后一款模型会关闭拓展并停止相关任务，保留转写记录。
+- **硬件加速**。可按平台单独删除本应用安装的 CUDA、DirectML 或 Core ML 运行库，保留驱动、模型和记录。删除当前选用的后端后切回自动模式。
 
-[学习与记忆使用说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.5.0/docs/learning.md) · [硬件加速说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.5.0/docs/asr-hardware.md)
+[学习与记忆使用说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.6.0/docs/learning.md) · [硬件加速说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.6.0/docs/asr-hardware.md)
 
 ### 授权与隐私
 
@@ -23,17 +22,17 @@ AI 服务默认关闭，仅监听本机回环地址。开启后，获得令牌�
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/CourseNeedMe-2.5.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/CourseNeedMe-2.5.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/CourseNeedMe-2.5.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/CourseNeedMe-2.5.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.6.0/CourseNeedMe-2.6.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.6.0/CourseNeedMe-2.6.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.6.0/CourseNeedMe-2.6.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.6.0/CourseNeedMe-2.6.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.5.0/SHA256SUMS.txt) · [macOS 首次启动说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.5.0/docs/mac-security.md)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.6.0/SHA256SUMS.txt) · [macOS 首次启动说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.6.0/docs/mac-security.md)
 
 ### 第一次转写
 
 1. 在「拓展 → 视频理解 → 设置 → 转写模型」下载一款模型即可。中文课程推荐 SenseVoice，多语言可选 Whisper tiny / base / small / medium / large v3。安装包不含模型，未选择下载时不会自动获取。
-2. 下载完成后，在视频列表点击「转为文字」，或在「转写」页选择本地文件。
+2. 下载完成后，开启「视频理解」，在视频列表点击「转为文字」，或在「转写」页选择本地文件。
 3. 复制全文可获得纯文本，TXT 带有每段开始时间，SRT 字幕包含起止时间。语音识别在本机运行，时间为分段估算。
 
 源码采用 MIT 许可。第三方组件和模型保留各自许可。请仅处理有权下载或转写的内容，不支持 DRM。安装包没有商业代码签名和 Apple 公证，系统可能提示未知发布者或阻止运行。可使用 SHA256SUMS.txt 核对文件完整性。

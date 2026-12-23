@@ -62,7 +62,7 @@ try {
   assert.equal(guide.authentication.tokenFile, join(user, file))
   assert.equal(guide.mcp.url, url + '/mcp')
   assert.equal(guide.http.catalog, 'GET ' + url + '/api/v1/tools?compact=1')
-  assert(guide.instructions.includes('memory_find') && guide.instructions.includes('browser_tabs'))
+  assert(guide.instructions.includes('memory') && guide.instructions.includes('skill') && guide.instructions.includes('browser_tabs'))
   assert.equal((await fetch(url + '/', { headers: { Origin: 'https://example.org' } })).status, 403)
   assert.equal((await fetch(url + '/', { method: 'POST' })).status, 401)
   assert.equal((await fetch(url + '/mcp', { method: 'POST' })).status, 401)

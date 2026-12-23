@@ -5,7 +5,9 @@ require('./learning-harness.cjs')(async ({ assert, ui, view, wait, serve, shell 
   const rect = bits.padEnd(56,'0').match(/.{8}/g).map(s=>parseInt(s,2))
   const swf = Buffer.from([70,87,83,8,0,0,0,0,...rect,0,12,1,0,67,2,0,200,50,64,0,0,0])
   swf.writeUInt32LE(swf.length,4)
+  let visits=0
   const server = serve((req,res)=>{
+    if(req.url==='/')visits++
     if(req.url==='/a.swf') {
       res.setHeader('Content-Type','application/x-shockwave-flash')
       return res.end(swf)
@@ -15,16 +17,31 @@ require('./learning-harness.cjs')(async ({ assert, ui, view, wait, serve, shell 
   })
   await new Promise(r => server.listen(0,'127.0.0.1',r))
   const origin = 'http://127.0.0.1:'+server.address().port
+  await ui('extensions.set','classic',true)
+  await wait(200)
+  assert(await view("!!document.querySelector('[data-toolbar=classic]:disabled + .open-history')"))
+  await ui('extensions.set','classic',false)
+  await wait(150)
+  assert(await view("!!document.querySelector('.toolbar .omnibox + .open-history')"))
   await webContents.getAllWebContents().find(w=>w.getURL().includes('newtab.html')).loadURL(origin+'/')
   await wait(500)
   const wc=webContents.getAllWebContents().find(w=>w.getURL()===origin+'/')
   assert(wc)
   assert.equal(await wc.executeJavaScript('typeof window.RufflePlayer'),'undefined')
   await assert.rejects(()=>ui('classic.open'))
+  const hidden=()=>view("!document.querySelector('[data-toolbar=classic]') && !!document.querySelector('.toolbar .omnibox + .open-history')")
+  assert(await hidden())
+  await ui('extensions.set','classic',true)
+  await wait(200)
   assert(await view("!!document.querySelector('[data-toolbar=classic] + .open-history')"))
   assert(await view("getComputedStyle(document.querySelector('[data-toolbar=classic] i')).color === getComputedStyle(document.querySelector('.open-history i')).color"))
+  const before=visits
+  const loaded=new Promise(resolve=>wc.once('did-finish-load',resolve))
   await view("document.querySelector('[data-toolbar=classic]').click()")
+  await loaded
+  assert.equal(await wc.executeJavaScript('window.early'),'function')
   await wait(400)
+  assert.equal(visits,before+1)
   assert(await view("!!document.querySelector('[data-toolbar=classic] .fa-brands.fa-internet-explorer')"))
   assert.equal(await view("document.querySelector('[data-toolbar=classic]').getAttribute('aria-pressed')"), 'true')
   assert(await view("getComputedStyle(document.querySelector('[data-toolbar=classic] i')).color === getComputedStyle(document.querySelector('.open-history i')).color"))
@@ -35,7 +52,7 @@ require('./learning-harness.cjs')(async ({ assert, ui, view, wait, serve, shell 
     })()`)
     require('node:fs').writeFileSync(process.env.CLASSIC_TOOLBAR, (await shell.capturePage(rect)).toPNG())
   }
-  await view("document.querySelector('[title=拓展]').click()")
+  await view("if(!document.querySelector('.extensions-view'))document.querySelector('.activity-bar [title=拓展]').click()")
   await wait(250)
   await view("document.querySelector('[data-extension=classic] .extension-settings').click()")
   await wait(200)
@@ -86,6 +103,7 @@ require('./learning-harness.cjs')(async ({ assert, ui, view, wait, serve, shell 
   await check(wc,'ruffle-embed')
   await ui('extensions.set','classic',false)
   await wait(500)
+  assert(await hidden())
   assert(local.isDestroyed())
   assert.equal(await wc.executeJavaScript('typeof window.RufflePlayer'),'undefined')
 })

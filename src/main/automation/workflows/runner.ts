@@ -531,6 +531,7 @@ export class Runtime {
       const row = library.lookup(id, rev)
       if (row.kind !== 'workflow' || library.lookup(id).status !== 'active' || row.status !== 'active')
         throw Error('工作流未启用')
+      if(!row.definition)throw Error('此技能只有说明，请使用 skill 的 get 阅读后按步骤操作')
       return row
     }
     const row = a.id ? get(a.id, a.revision) : undefined,

@@ -30,17 +30,27 @@ export const extensions = [{
   ],
   toolPrefixes: ['video_', 'screen_', 'record_', 'audio_clip', 'clip_', 'download_', 'model_', 'transcript_', 'task_', 'cache_clear'],
   ipcPrefixes: ['videos.', 'downloads.', 'transcribe.', 'settings.chooseDir', 'settings.openDir',
-    'settings.chooseFfmpeg', 'settings.download', 'settings.pauseModel', 'settings.deleteModel'],
+    'settings.chooseFfmpeg', 'settings.download', 'settings.pauseModel', 'settings.deleteModel', 'settings.removeAcceleration'],
   settings: ['downloadDir', 'ffmpegPath', 'maxConcurrent', 'segmentConcurrency', 'remuxToMp4']
 }, {
   id: 'spatial', name: '图形与空间理解', apiVersion: 1, icon: 'fa-cube',
   description: '供 AI 读取画布、查询和选择三维对象、测量距离与调整视角。实际能力取决于网页查看器。',
   panels: [], toolPrefixes: ['canvas_', 'camera_', 'scene_'], ipcPrefixes: [], settings: []
 }, {
-  id:'learning', name:'快速响应、自我学习和长期记忆', icon:'fa-book-open', apiVersion:1,
-  description:'在本地监听事件并快速执行工作流，保存技巧、偏好和踩坑记录。记忆与版本保存在本机，关闭后保留。',
-  panels:[{id:'learning',icon:'fa-book-open',label:'响应与记忆'}],
-  toolPrefixes:['memory_','workflow_'],ipcPrefixes:['learning.'],settings:[]
+  id:'memory', name:'长期记忆', icon:'fa-brain', apiVersion:1,
+  description:'保存偏好、事实与踩坑经验，按关键词或网站检索本地 Markdown 笔记。',
+  panels:[{id:'memory',icon:'fa-brain',label:'长期记忆'}],
+  toolPrefixes:['memory'],ipcPrefixes:['memory.'],settings:[]
+}, {
+  id:'skill', name:'工作流（SKILL）', icon:'fa-book-open', apiVersion:1,
+  description:'以标准 SKILL.md 管理可复用的操作步骤。可单独阅读、编辑、导入和导出。',
+  panels:[{id:'skill',icon:'fa-book-open',label:'工作流（SKILL）'}],
+  toolPrefixes:['skill','workflow_find','workflow_get','workflow_save','workflow_manage'],ipcPrefixes:['skill.'],settings:[]
+}, {
+  id:'fast_response', name:'快速响应', icon:'fa-bolt', apiVersion:1,
+  description:'在本机监听网页事件和画面变化，按条件立即执行。无需记忆或技能即可运行。',
+  panels:[{id:'fast_response',icon:'fa-bolt',label:'快速响应'}],
+  toolPrefixes:['fast_response','workflow_fast_response','workflow_help','workflow_run','workflow_validate','workflow_status','workflow_result','workflow_cancel'],ipcPrefixes:['fast_response.'],settings:[]
 }, {
   id: 'classic', name: '旧版网页兼容', apiVersion: 1, icon: 'fa-internet-explorer',
   logo: { family: 'fa-brands', activeColor: 'var(--text-2)', activeBackground: 'color-mix(in srgb, var(--text-2) 16%, transparent)' },

@@ -32,7 +32,7 @@ export const MODELS: readonly ModelSpec[] = [
   {
     id: 'sensevoice',
     label: 'SenseVoice',
-    hint: '中英日韩粤都支持，速度很快，适合中文课程。推荐',
+    hint: '中英日韩粤都支持，速度很快，适合中文课程。',
     repo: 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
     files: [
       { name: 'model.int8.onnx', size: 239233841 },

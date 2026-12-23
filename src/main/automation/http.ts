@@ -9,6 +9,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@model
 import { catalog as allTools, tools, parseTool, failure } from './tools'
 
 import { directory, quickGuide, ResponseHints } from './discovery'
+const published=(t:{name:string})=>! /^(workflow|memory)_/.test(t.name)
 const host = '127.0.0.1'
 type Execute = (name: string, args: Record<string, any>) => Promise<any>
 export class LocalApi {
@@ -125,7 +126,7 @@ ${this.url}，支持 MCP 和 HTTP API。
       })
       return
     }
-    const catalog = allTools.filter(t => this.visible(t.name))
+    const catalog = allTools.filter(published).filter(t => this.visible(t.name))
     const brief=({name,description,inputSchema}:typeof allTools[number])=>({
       name,description,required:(inputSchema as {required?:string[]}).required??[]
     })
@@ -150,7 +151,7 @@ ${this.url}，支持 MCP 和 HTTP API。
     let size = 0
     for await (const chunk of req) {
       size += chunk.length
-      if (size > (/^\/api\/v1\/tools\/(memory_save|workflow_save|workflow_run|workflow_validate)$/.test(path)||path==='/mcp'||path==='/mcp/compact'?1048576:65536)) return json(413, { error: '请求过大' })
+      if (size > (/^\/api\/v1\/tools\/(memory|skill|fast_response|memory_save|workflow_save|workflow_run|workflow_validate)$/.test(path)||path==='/mcp'||path==='/mcp/compact'?1048576:65536)) return json(413, { error: '请求过大' })
       chunks.push(chunk)
     }
     let body:unknown
@@ -158,6 +159,20 @@ ${this.url}，支持 MCP 和 HTTP API。
     catch { return json(400,{code:'INVALID_JSON',error:'请求体不是有效的 JSON'}) }
     const run = async (name: string, input: unknown) => {
       if (!this.secret || !Object.hasOwn(tools, name)) throw Error('工具不可用')
+      if(['memory','skill','fast_response'].includes(name)){
+        if(!this.visible(name))throw Error('EXTENSION_DISABLED')
+        const {op,args,schema}=parseTool(name,input)
+        const target=name==='memory'?'memory_'+op:op==='prepare'?'workflow_fast_response':'workflow_'+op
+        if(schema){
+          const spec=tools[target].inputSchema
+          return {op,inputSchema:spec}
+        }
+        if(name==='memory'&&op==='find')args.kind='memory'
+        if(name==='skill'&&op==='save'&&!args.markdown)throw Error('请传入 args.markdown，包含完整的 SKILL.md')
+        if(name==='skill'&&op==='get'&&!args.part)args.part='guide'
+        input=args
+        name=target
+      }
       const args=parseTool(name,input)
       const start=performance.now()
       const result=await this.execute(name,args)
@@ -166,15 +181,14 @@ ${this.url}，支持 MCP 和 HTTP API。
     }
     if (path === '/mcp' || path === '/mcp/compact') {
       const compact=path==='/mcp/compact'
-      const primary=new Set(['browser_tabs','app_status','memory_find','memory_save',
-        'workflow_fast_response','workflow_validate','workflow_run','workflow_status','workflow_result'])
+      const primary=new Set(['browser_tabs','app_status','memory','skill','fast_response'])
       const routes:Tool[]=[
         {name:'tool_directory',description:'按任务找工具。空参数列分组，group 查组内用途，name 查参数。',
           inputSchema:{type:'object',properties:{group:{type:'string'},name:{type:'string'}},additionalProperties:false}},
         {name:'tool_call',description:'调用目录中的原生工具。name 是工具原名，args 是其参数对象。仍受页面、授权和暂停限制。',
           inputSchema:{type:'object',properties:{name:{type:'string'},args:{type:'object'}},required:['name','args'],additionalProperties:false}}
       ]
-      const list=()=>allTools.filter(t=>this.visible(t.name))
+      const list=()=>allTools.filter(published).filter(t=>this.visible(t.name))
       const route=async(name:string,args:Record<string,unknown>)=>{
         if(!compact)return run(name,args)
         const items=list()

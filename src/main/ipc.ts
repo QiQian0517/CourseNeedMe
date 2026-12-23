@@ -71,6 +71,7 @@ export function registerIpc(deps: IpcDeps): Automation {
     'classic.site': (_, origin, allow) => {
       const tab = browser.activeTab
       const sites = new Set(settings.get().classicSites)
+      const changed=sites.has(origin)!==allow
       if (allow) {
         if (!tab || tab.incognito || !/^https?:/.test(origin) || new URL(tab.wc.getURL()).origin !== origin)
           throw Error('请先打开普通网页')
@@ -78,14 +79,17 @@ export function registerIpc(deps: IpcDeps): Automation {
       } else sites.delete(origin)
       settings.update({classicSites: [...sites]})
       deps.broadcastSettings()
-      browser.updateClassic(origin, allow)
+      if(changed&&settings.enabled('classic'))browser.updateClassic(origin, allow)
       return publicSettings()
     },
+    'extensions.writing': (_,id,allow) => ai.writingPreference(id,allow),
     'extensions.set': (_, id, enabled) => {
       ai.native.set(id, enabled)
       return publicSettings()
     },
-    'learning.request': (_, name, args) => ai.learningRequest(name, args, true),
+    'memory.request': (_, name, args) => ai.panelRequest('memory',name,args),
+    'skill.request': (_, name, args) => ai.panelRequest('skill',name,args),
+    'fast_response.request': (_, name, args) => ai.panelRequest('fast_response',name,args),
     'ai.state': () => ai.state(),
     'ai.permission': (_,key,mode) => ai.permission(key,mode),
     'ai.change': (_, action, id, value) => ai.change(action, id, value),
@@ -239,12 +243,16 @@ export function registerIpc(deps: IpcDeps): Automation {
     'transcribe.clearFinished': () => deps.transcribe.clearFinished(),
     'settings.downloadModel': (_event, id) => deps.transcribe.downloadModel(id),
     'settings.pauseModel': (_event, id) => deps.transcribe.pauseModel(id),
-    'settings.deleteModel': (_event, id) => deps.transcribe.deleteModel(id),
+    'settings.deleteModel': (_event, id) => {
+      try { deps.transcribe.deleteModel(id) }
+      finally { ai.native.checkVideoModels() }
+    },
     'settings.downloadDecoder': async () => {
       await installDecoder((status) => browser.send('decoderProgress', status))
       await deps.refreshFfmpeg(settings.get().ffmpegPath)
     },
     'transcribe.selectModel': (_event, id) => deps.transcribe.selectModel(id),
+    'settings.removeAcceleration': (_event, mode) => deps.transcribe.removeAcceleration(mode),
     'transcribe.acceleration': (_event, mode, install) => deps.transcribe.acceleration(mode, install),
     'transcribe.selectLanguage': (_event, language) => deps.transcribe.selectLanguage(language),
 

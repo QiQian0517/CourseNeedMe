@@ -41,6 +41,9 @@ export class SettingsStore {
     this.data = { ...DEFAULT_SETTINGS, ...saved }
     if (!Array.isArray(saved.classicSites) && Array.isArray(saved.disabledExtensions))
       this.data.disabledExtensions = [...saved.disabledExtensions, 'classic']
+    if(Array.isArray(this.data.disabledExtensions)&&this.data.disabledExtensions.includes('learning'))
+      this.data.disabledExtensions.push('memory','skill','fast_response')
+    if(String(this.data.activeView)==='learning')this.data.activeView='memory'
     this.data = this.sanitize(this.data)
   }
 

@@ -7,12 +7,14 @@ import StatusBar from './components/StatusBar.vue'
 import TabStrip from './components/TabStrip.vue'
 import Toolbar from './components/Toolbar.vue'
 import ExtensionsView from './components/side/ExtensionsView.vue'
+import VideoPanel from './components/side/VideoPanel.vue'
 import { panels } from './extensions'
-import { activePanels } from './store'
+import { activePanels,videoPages } from './store'
 import AiView from './components/side/AiView.vue'
 import HistoryView from './components/side/HistoryView.vue'
 import SettingsView from './components/side/SettingsView.vue'
 import { computed } from 'vue'
+const videoPage=computed(()=>videoPages.value.find(p=>p.id===store.view))
 const panel = computed(() => activePanels.value.find(p => p.id === store.view))
 import { useViewSlot } from './composables/useViewSlot'
 import { activeTab, initStore, persistUi, setSidebarWidth, store } from './store'
@@ -89,7 +91,8 @@ function endDrag(): void {
       ></div>
       <aside class="sidebar" :style="{ width: `${store.sidebarWidth}px` }">
         <LoginOffer v-if="offer" :key="offer.id" :offer="offer" />
-        <component v-if="panel" :is="panels[panel.id]" />
+        <VideoPanel v-if="videoPage" :page="videoPage.id" />
+        <component v-else-if="panel" :is="panels[panel.id]" />
         <ExtensionsView v-else-if="store.view === 'extensions'" />
         <AiView v-else-if="store.view === 'ai'" />
         <SettingsView v-else />

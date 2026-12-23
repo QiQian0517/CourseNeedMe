@@ -1312,7 +1312,9 @@ export class Browser {
       if (tab.incognito || tab.wc.isDestroyed()) continue
       const url = tab.wc.getURL()
       if (!/^https?:/.test(url) || new URL(url).origin !== origin) continue
-      if (allow) this.classic.attach(tab.wc, [origin])
+      // Reload only the foreground page so the compatibility preload runs before site scripts.
+      if (allow && tab === this.activeTab) tab.wc.reload()
+      else if (allow) this.classic.attach(tab.wc, [origin])
       else this.classic.detach(tab.wc)
     }
   }

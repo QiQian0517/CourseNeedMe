@@ -35,7 +35,10 @@ export class AccelerationManager {
     private emit: () => void,
   ) {}
   private dir(id: Device) {
-    return join(this.root, id + '-1.22.0')
+    return join(this.root, this.folder(id))
+  }
+  private folder(id: Device) {
+    return id + '-1.22.0'
   }
   private ready(id: Device) {
     return existsSync(join(this.dir(id), 'ready'))
@@ -61,6 +64,28 @@ export class AccelerationManager {
   close() {
     this.closed = true
     this.installer?.kill()
+  }
+  async remove(id: Device) {
+    if (!devices.includes(id) || this.installing || this.closed) throw Error('当前不能删除此运行库')
+    this.installing = true
+    try {
+      this.report('正在删除加速运行库…')
+      const dir = this.dir(id)
+      const marker = join(dir, 'ready')
+      if ((await fs.lstat(this.root)).isSymbolicLink() || (await fs.lstat(dir)).isSymbolicLink() ||
+          (await fs.realpath(dir)) !== join(await fs.realpath(this.root), this.folder(id)) ||
+          !(await fs.lstat(marker)).isFile() || (await fs.readFile(marker, 'utf8')) !== id)
+        throw Error('运行库目录异常，已取消删除')
+      await fs.rm(dir, { recursive: true, maxRetries: 6, retryDelay: 150 })
+      if (this.mode === id) this.mode = 'auto'
+      this.status = ''
+    } catch (err) {
+      this.status = '删除失败，请检查运行库目录或文件占用'
+      throw err
+    } finally {
+      this.installing = false
+      this.emit()
+    }
   }
   async install(id: Device) {
     if (!devices.includes(id) || this.installing || this.closed) throw Error('当前不能安装此运行库')

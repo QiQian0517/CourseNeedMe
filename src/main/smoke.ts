@@ -1040,15 +1040,16 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     return `封面 ${Math.round(thumbs.sample.thumb!.length / 1024)}KB，截图 ${Math.round(thumbs.flower.thumb!.length / 1024)}KB；${await describeThumbs()}`
   })
 
-  await step('侧边栏：活动栏六个页面、地址栏浏览记录、收起与展开', async () => {
+  await step('侧边栏：视频理解子页面、地址栏浏览记录、收起与展开', async () => {
     const button = '.activity-bar .entry'
     const expanded = viewWidth()
     await click(`${button}:first-child[aria-label="AI 控制"]`)
     await waitFor(() => has('.ai-view'), 5000, '首个入口打开 AI 控制页')
-    await click(`${button}[aria-label="下载任务"]`)
+    await click(`${button}[aria-label="视频理解"]`)
+    await click('.video-pages [data-page="downloads"]')
     await waitFor(() => has('.downloads-view'), 5000, '下载页面')
     await screenshot('03-downloads-empty.png')
-    await click(`${button}[aria-label="转写"]`)
+    await click('.video-pages [data-page="transcribe"]')
     await waitFor(() => has('.transcribe-view .model-select'), 5000, '转写页面')
     assert((await text('.transcribe-view .view-header h2')) === '转写', '转写页标题')
     // 还没有任何转写：显示引导，以及可以用的识别模型
@@ -1076,20 +1077,21 @@ export async function runSmoke(ctx: SmokeContext): Promise<void> {
     await waitFor(() => has('.extensions-view'), 3000, '返回拓展页')
     await screenshot('04-extensions.png')
 
-    await click(`${button}[aria-label="当前页面视频"]`)
+    await click(`${button}[aria-label="视频理解"]`)
+    await click('.video-pages [data-page="videos"]')
     await waitFor(() => has('.videos-view .card'), 5000, '视频页面')
-    const badge = await text(`${button}[aria-label="当前页面视频"] .badge`)
+    const badge = await text(`${button}[aria-label="视频理解"] .badge`)
     assert(badge === '3', `角标应显示 3，实际「${badge}」`)
 
     // 与 VS Code 一致：再次点击当前页面的图标会收起侧边栏。
-    await click(`${button}[aria-label="当前页面视频"]`)
+    await click(`${button}[aria-label="视频理解"]`)
     await waitFor(() => viewWidth() > expanded + 200, 5000, '收起后页面视图变宽')
     const collapsed = viewWidth()
     await click('.open-history')
     await waitFor(() => has('.history-view'), 5000, '从收起状态打开历史')
     await click('.open-history')
     await waitFor(async () => !(await has('.sidebar')), 5000, '再次点击恢复收起状态')
-    await click(`${button}[aria-label="当前页面视频"]`)
+    await click(`${button}[aria-label="视频理解"]`)
     await waitFor(() => Math.abs(viewWidth() - expanded) < 2, 5000, '展开后恢复原宽度')
     return `展开 ${Math.round(expanded)}px，收起 ${Math.round(collapsed)}px`
   })

@@ -159,6 +159,7 @@ if (!app.requestSingleInstanceLock()) {
       refreshFfmpeg,
       broadcastSettings: () => browser?.send('settings', publicSettings())
     })
+    ai.native.checkVideoModels()
     wireSession(browserSession)
 
     const openWindow = () => {

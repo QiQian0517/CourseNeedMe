@@ -103,7 +103,7 @@ require('./learning-harness.cjs')(async (ctx) => {
   })
   assert((await mcp.text()).includes(flow.id))
   await ui('ai.change', 'stop')
-  await view("if(!document.querySelector('.learn'))document.querySelector('[title=学习与记忆]').click()")
+  await view("if(!document.querySelector('.learn'))document.querySelector('[title=工作流（SKILL）]').click()")
   await wait(450)
   const click = (label) =>
     view(
@@ -119,13 +119,15 @@ require('./learning-harness.cjs')(async (ctx) => {
   assert(await view("document.querySelector('.learn').innerText.includes('page_tables')"))
   await click('‹ 列表')
   await wait(200)
+  await view("document.querySelector('[title=长期记忆]').click()")
+  await wait(300)
   await click('＋ 记忆')
   await view(
     "let box=document.querySelector('.learn textarea');box.value='用户手写的独立技巧';box.dispatchEvent(new Event('input',{bubbles:true}))",
   )
   await click('保存')
   await wait(400)
-  assert.equal((await ui('learning.request', 'memory_find', { query: '独立技巧' })).total, 1)
+  assert.equal((await ui('memory.request', 'memory_find', { query: '独立技巧' })).total, 1)
   if (process.env.LEARNING_VIEW) {
     const rect = await view("document.querySelector('.learn').getBoundingClientRect().toJSON()")
     const image = await shell.capturePage(

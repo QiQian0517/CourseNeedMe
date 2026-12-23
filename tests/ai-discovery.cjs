@@ -17,11 +17,13 @@ ${url}，支持 MCP 和 HTTP API。
   assert.equal((await fetch(url, { headers: { Origin: 'https://example.org' } })).status, 403)
   const headers = { Authorization: 'Bearer ' + token }
   const catalog = await (await fetch(url + '/api/v1/tools?compact=1', { headers })).json()
+  for(const n of ['memory','skill','fast_response'])assert(catalog.some(t=>t.name===n))
+  assert(!catalog.some(t=>/^(workflow|memory)_/.test(t.name)))
   const groups=await (await fetch(url+'/api/v1/tools?groups=1',{headers})).json()
   assert.equal(groups.reduce((n,g)=>n+g.count,0),catalog.length)
   const fast=await (await fetch(url+'/api/v1/tools?group=fast',{headers})).json()
-  assert(fast.some(t=>t.name==='workflow_fast_response'))
-  assert.match(guide.instructions,/workflow_fast_response/)
+  assert(fast.some(t=>t.name==='fast_response'))
+  assert.match(guide.instructions,/fast_response/)
   assert.match(guide.instructions,/【密码和登录】[\s\S]*vault_options[\s\S]*passwordInput[\s\S]*requestLogin:true/)
   const client = new Client({ name: 'discovery', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(guide.mcp.url), { requestInit: { headers } }))
@@ -35,10 +37,14 @@ ${url}，支持 MCP 和 HTTP API。
   await slim.connect(new StreamableHTTPClientTransport(new URL(guide.mcp.compact),{requestInit:{headers}}))
   try {
     const list=(await slim.listTools()).tools
-    assert(list.length<=11 && list.some(t=>t.name==='workflow_fast_response'))
+    assert(list.length<=11 && list.some(t=>t.name==='fast_response'))
     const invoke=async(name,args)=>slim.callTool({name,arguments:args})
+    for(const n of ['memory','skill','fast_response']){
+      const r=await invoke(n,{})
+      assert(!r.isError,r.content[0].text)
+    }
     const info=await invoke('tool_directory',{group:'fast'})
-    assert.match(info.content[0].text,/workflow_validate/)
+    assert.match(info.content[0].text,/validate/)
     const via=await invoke('tool_call',{name:'browser_tabs',args:{}})
     assert(Array.isArray(JSON.parse(via.content[0].text)))
     assert((await invoke('tool_call',{name:'tool_call',args:{}})).isError)

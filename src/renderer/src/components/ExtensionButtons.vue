@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { extensions, type NativeExtension } from '@shared/extensions'
+import { computed } from 'vue'
+import { store } from '../store'
+import { enabled, extensions, type NativeExtension } from '@shared/extensions'
 import { toolbarActions } from '../toolbarExtensions'
 const props = defineProps<{position: NonNullable<NativeExtension['toolbar']>['position']}>()
-const buttons = extensions.flatMap(ext => {
+const buttons = computed(() => extensions.flatMap(ext => {
   const { toolbar, logo, icon }: NativeExtension = ext
   const action = toolbarActions[ext.id]
-  if (!toolbar || toolbar.position !== props.position || !action) return []
+  if (!enabled(store.settings, ext.id) || !toolbar || toolbar.position !== props.position || !action) return []
   const style = logo && {
     color: logo.color, '--logo-active': logo.activeColor,
     '--logo-bg': logo.activeBackground, borderRadius: logo.radius == null ? undefined : logo.radius + 'px'
   }
   return [{ id: ext.id, toolbar, family: logo?.family ?? 'fa-solid', icon: toolbar.icon ?? icon, action, style }]
-})
+}))
 </script>
 <template>
   <button v-for="b in buttons" :key="b.id" :data-toolbar="b.id" class="icon-btn extension-button"

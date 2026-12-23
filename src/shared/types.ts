@@ -311,7 +311,9 @@ export interface AiState {
 }
 export type AiAction = 'pause' | 'resume' | 'allowHistory' | 'denyHistory' | 'allowUploads' | 'denyUploads' | 'allowExtensions' | 'denyExtensions' | 'start' | 'stop' | 'fullVault' | 'resetVault'
 export interface InvokeApi {
-  'learning.request': {args:[name:string,args:Record<string,unknown>];result:any}
+  'memory.request': {args:[name:string,args:Record<string,unknown>];result:any}
+  'skill.request': {args:[name:string,args:Record<string,unknown>];result:any}
+  'fast_response.request': {args:[name:string,args:Record<string,unknown>];result:any}
   'ai.state': { args: []; result: AiState }
   'ai.permission': { args: [key: import('./permissions').Permission|'all', mode: import('./permissions').Mode]; result: AiState }
   'ai.change': { args: [action: AiAction, id?: number, value?: number]; result: AiState }
@@ -340,6 +342,7 @@ export interface InvokeApi {
   'downloads.showInFolder': { args: [id: number]; result: void }
   'classic.open': { args: []; result: void }
   'classic.site': { args: [origin: string, allow: boolean]; result: Settings }
+  'extensions.writing': { args:[id:'memory'|'skill',allow?:boolean]; result:boolean }
   'extensions.set': { args: [id: import('./extensions').ExtensionId, enabled: boolean]; result: Settings }
   'settings.update': { args: [patch: Partial<Settings>]; result: Settings }
   'settings.chooseDir': { args: []; result: string | null }
@@ -360,6 +363,7 @@ export interface InvokeApi {
   'settings.pauseModel': { args: [id: TranscribeModelId]; result: void }
   'settings.deleteModel': { args: [id: TranscribeModelId]; result: void }
   'transcribe.selectModel': { args: [id: TranscribeModelId]; result: void }
+  'settings.removeAcceleration': { args: [mode: Acceleration]; result: void }
   'transcribe.acceleration': { args: [mode: Acceleration, install: boolean]; result: void }
   'transcribe.selectLanguage': { args: [language: TranscribeLanguage]; result: void }
   /** 弹出保存对话框并导出；用户取消时返回 null */
