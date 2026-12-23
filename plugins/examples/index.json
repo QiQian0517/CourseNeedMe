@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "name": "阅读工具示例库",
+  "plugins": [
+    {
+      "id": "reading-focus",
+      "name": "阅读聚焦示例",
+      "author": "CourseNeedMe",
+      "keywords": [
+        "标尺",
+        "聚焦",
+        "阅读"
+      ],
+      "description": "将 example.org 的阅读标尺加宽为半透明色带，演示自动获取依赖。",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "url": "https://raw.githubusercontent.com/QiQian0517/CourseNeedMe/137ba5a86c419d45d07e74aef1460d8a5f0b5477/plugins/examples/reading-focus/plugin.json",
+          "sha256": "e199867503cd49f70af3ac3825c14143affa83015ba8bfffcbd5b53a2f7d2c44"
+        }
+      ]
+    },
+    {
+      "id": "reading-guide",
+      "name": "阅读标尺示例",
+      "author": "CourseNeedMe",
+      "keywords": [
+        "阅读",
+        "标尺"
+      ],
+      "description": "在 example.org 的页面上显示跟随鼠标移动的水平标尺。",
+      "versions": [
+        {
+          "version": "1.0.1",
+          "url": "https://raw.githubusercontent.com/QiQian0517/CourseNeedMe/00de7158aec8bc5a33d0313a9f20cea3af718385/plugins/examples/reading-guide/plugin.json",
+          "sha256": "1e10eedd5b59013b5690e0f0b7040aa71c06668485aeedd022e11aa5da777785"
+        }
+      ]
+    }
+  ]
+}
