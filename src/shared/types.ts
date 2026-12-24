@@ -307,6 +307,7 @@ export interface AiState {
   allAllowed: boolean
   bulkMode: import('./permissions').Mode
   permissions: import('./permissions').Modes
+  pluginPermissions: import('./plugins').PluginPermissionGroup[]
   historyAllowed: boolean
   uploadsAllowed: boolean
   extensionsAllowed: boolean
@@ -321,7 +322,7 @@ export interface InvokeApi {
   'skill.request': {args:[name:string,args:Record<string,unknown>];result:any}
   'fast_response.request': {args:[name:string,args:Record<string,unknown>];result:any}
   'ai.state': { args: []; result: AiState }
-  'ai.permission': { args: [key: import('./permissions').Permission|'all', mode: import('./permissions').Mode]; result: AiState }
+  'ai.permission': { args: [key: string, mode: import('./permissions').Mode]; result: AiState }
   'ai.change': { args: [action: AiAction, id?: number, value?: number]; result: AiState }
   'app.checkUpdate': { args: []; result: string | null }
   'history.suggest': { args: [query: string]; result: HistoryEntry[] }
@@ -360,6 +361,8 @@ export interface InvokeApi {
   'plugins.install': {args: [kind:'official'|'github'|'repair', value:string,choice?:import('./plugins').PluginChoice]; result: import('./plugins').PluginState}
   'plugins.remove': {args: [id:string,revision:string]; result: import('./plugins').PluginState}
   'plugins.toggle': {args: [id:string,active:boolean,revision:string]; result: import('./plugins').PluginState}
+  'plugins.feature': {args: [id:string,feature:keyof import('./plugins').PluginFeatures,value:boolean,revision:string]; result: import('./plugins').PluginState}
+  'plugins.resetLearning': {args: [id:string,kind:'memory'|'skill',revision:string]; result: {count:number}}
   'plugins.open': {args: []; result: void}
   'extensions.set': { args: [id: import('./extensions').ExtensionId, enabled: boolean]; result: Settings }
   'settings.update': { args: [patch: Partial<Settings>]; result: Settings }

@@ -1,4 +1,5 @@
 import {parseSkill,skillDoc,skillName} from './skill.ts'
+import type { PluginLearningPack, PluginLearningMemoryEntry, PluginLearningSkillEntry } from '../../../shared/plugins'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -59,6 +60,8 @@ export class LearningLibrary {
   private notes: string
   private versions: string
   private pending: string
+  private packStates = new Map<string, { name: string; enabled: boolean }>()
+  private packOriginals = new Map<string, PluginLearningPack>()
   private rows = new Map<string, Row>()
   private lastScan = 0
   private settings: string
@@ -112,9 +115,111 @@ export class LearningLibrary {
 
     if(this.enabled('memory'))this.writeIndex()
   }
+  private packActive(row: Row) {
+    return !row.pack || this.packStates.get(String(row.pack))?.enabled === true
+  }
+  private packRow(pack: PluginLearningPack, entry: PluginLearningMemoryEntry | PluginLearningSkillEntry, kind: 'memory' | 'workflow'): Row {
+    const base = {
+      id: entry.id,
+      pack: pack.id,
+      packName: pack.name,
+      packFile: entry.file,
+      packHash: entry.hash,
+      source: '插件 · ' + pack.name,
+      status: 'active',
+    }
+    if (kind === 'memory') {
+      const item = entry as PluginLearningMemoryEntry
+      return {
+        ...base,
+        kind: 'memory',
+        title: item.title,
+        category: item.category,
+        type: item.type,
+        tags: [...item.tags],
+        ...(item.aliases ? { aliases: [...item.aliases] } : {}),
+        ...(item.when !== undefined ? { when: item.when } : {}),
+        ...(item.avoid !== undefined ? { avoid: item.avoid } : {}),
+        ...(item.scope !== undefined ? { scope: item.scope } : {}),
+        favorite: !!item.favorite,
+        verified: !!item.verified,
+        body: item.body,
+      }
+    }
+    const item = entry as PluginLearningSkillEntry
+    return {
+      ...base,
+      kind: 'workflow',
+      skillName: item.skillName,
+      header: item.header,
+      when: item.when,
+      title: item.title,
+      category: '未分类',
+      tags: [],
+      type: 'procedure',
+      verified: false,
+      body: item.body,
+    }
+  }
+  syncPacks(packs: PluginLearningPack[]) {
+    const beforeStates = JSON.stringify([...this.packStates])
+    const nextStates = new Map(packs.map((pack) => [pack.id, { name: pack.name, enabled: pack.enabled }]))
+    this.packStates = nextStates
+    for (const pack of packs) this.packOriginals.set(pack.id, pack)
+    const rows: Row[] = []
+    const planned = new Set<string>()
+    const skillOwner = new Map<string, string>()
+    for (const row of this.rows.values()) if (row.kind === 'workflow') skillOwner.set(skillName(row), row.id)
+    for (const pack of packs) {
+      for (const entry of pack.memory) {
+        const old = this.rows.get(entry.id)
+        if (planned.has(entry.id)) continue
+        if (old && (old.kind !== 'memory' || old.pack !== pack.id)) continue
+        if (!old || old.packHash !== entry.hash || old.packName !== pack.name) {
+          planned.add(entry.id)
+          rows.push(this.version(this.packRow(pack, entry, 'memory'), old ? '插件原版更新' : '插件内置记忆'))
+        }
+      }
+      for (const entry of pack.skills) {
+        const old = this.rows.get(entry.id)
+        if (planned.has(entry.id)) continue
+        if (old && (old.kind !== 'workflow' || old.pack !== pack.id)) continue
+        const owner = skillOwner.get(entry.skillName)
+        if (owner && owner !== entry.id) continue
+        if (!old || old.packHash !== entry.hash || old.packName !== pack.name) {
+          skillOwner.set(entry.skillName, entry.id)
+          planned.add(entry.id)
+          rows.push(this.version(this.packRow(pack, entry, 'workflow'), old ? '插件原版更新' : '插件内置 SKILL'))
+        }
+      }
+    }
+    if (rows.length) this.commit(rows)
+    else if (beforeStates !== JSON.stringify([...this.packStates])) {
+      if (this.enabled('memory')) this.writeIndex()
+      this.generation++
+    }
+  }
+  resetPack(packId: string, kind: 'memory' | 'workflow') {
+    const pack = this.packOriginals.get(packId)
+    if (!pack) throw Error('未找到插件内置资料')
+    const entries = kind === 'memory' ? pack.memory : pack.skills
+    if (!entries.length) throw Error(kind === 'memory' ? '插件未提供内置记忆' : '插件未提供内置 SKILL')
+    const rows: Row[] = []
+    for (const entry of entries) {
+      const old = this.rows.get(entry.id)
+      if (kind === 'workflow') {
+        const clash = [...this.rows.values()].find((r) => r.id !== entry.id && r.kind === 'workflow' && skillName(r) === (entry as PluginLearningSkillEntry).skillName)
+        if (clash) throw Error('SKILL 名称与现有技能冲突：' + (entry as PluginLearningSkillEntry).skillName)
+      }
+      if (old && (old.kind !== kind || old.pack !== packId)) throw Error('内置资料 ID 冲突：' + entry.id)
+      rows.push(this.version(this.packRow(pack, entry, kind), '重置为插件原版'))
+    }
+    this.commit(rows)
+    return rows.length
+  }
   private writeIndex(){
     const lines=['# MEMORY','']
-    for(const r of [...this.rows.values()].filter(r=>r.kind==='memory'&&r.status==='active'&&!r.conflict)
+    for(const r of [...this.rows.values()].filter(r=>r.kind==='memory'&&r.status==='active'&&!r.conflict&&this.packActive(r))
       .sort((a,b)=>Number(b.favorite)-Number(a.favorite)||b.updated-a.updated)){
       const title=String(r.title).replace(/[\[\]\r\n]/g,' ').slice(0,100)
       const line='- ['+title+']('+r.id+'.md) · '+[r.type,r.scope,r.when].filter(Boolean).join(' · ').replace(/\s+/g,' ').slice(0,120)
@@ -298,6 +403,7 @@ export class LearningLibrary {
     const latest = this.rows.get(id)
     if(latest&&!this.enabled(latest.kind==='workflow'?'skill':'memory'))throw Error('EXTENSION_DISABLED')
     if (!latest) throw Error('条目不存在')
+    if (!this.packActive(latest)) throw Error('插件未开启，内置资料未加载')
     if (!revision || revision === latest.revision) return latest
     const r = this.db.prepare('SELECT data FROM versions WHERE id=? AND rev=?').get(id, revision)
     if (!r) throw Error('版本不存在')
@@ -331,6 +437,7 @@ export class LearningLibrary {
     for (const r of this.rows.values()) {
       if (
         !this.enabled(r.kind==='memory'?'memory':'skill') ||
+        !this.packActive(r) ||
         (a.kind && r.kind !== a.kind) ||
         (a.status !== 'all' && r.status !== (a.status ?? 'active')) ||
         (a.category && r.category !== a.category && !r.category.startsWith(a.category + '/')) ||
@@ -378,6 +485,7 @@ export class LearningLibrary {
             : {
                 id: r.id,
                 kind: r.kind,
+                ...(r.pack?{pack:r.pack,packName:r.packName}:{}),
                 ...(r.kind==='workflow'?{name:skillName(r),description:r.when||r.title,executable:!!r.definition}:{}),
                 title: r.title,
                 revision: r.revision,

@@ -22,7 +22,7 @@ export class LocalApi {
       res.end()
     })
   })
-  constructor(private execute: Execute, private visible: (name: string) => boolean,private clip?:(id:string)=>{path:string;mime:string;bytes?:number}|undefined) {}
+  constructor(private execute: Execute, private visible: (name: string) => boolean, private clip?: (id: string) => { path: string; mime: string; bytes?: number } | undefined, private prompts: () => string[] = () => []) {}
   async start() {
     this.server.maxConnections = 12
     const bind = (port: number) =>
@@ -59,7 +59,10 @@ ${this.url}，支持 MCP 和 HTTP API。
 请先读取服务提供的接入说明，再执行任务。`
   }
   private readonly hints = new ResponseHints()
-  private get instructions() { return quickGuide }
+  private get instructions() {
+    const prompts = this.prompts().map((text) => text.trim()).filter(Boolean)
+    return prompts.length ? quickGuide + '\n' + prompts.join('\n') : quickGuide
+  }
   private connectionGuide() {
     const tools = this.url + '/api/v1/tools'
     return {

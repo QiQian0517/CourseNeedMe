@@ -56,7 +56,7 @@ function render(q: Question) {
     input.placeholder = '请输入内容'
     box.append(input)
   }
-  if (q.human) box.append(q.permission?'AI 操作遵循右侧的权限管理设置。':'此项仅限用户本人允许。')
+  if (q.human) box.append(q.permission?'AI 操作遵循右侧的 AI权限管理设置。':'此项仅限用户本人允许。')
   const footer = document.createElement('footer')
   box.append(footer)
   return new Promise<string | null>(resolve => {

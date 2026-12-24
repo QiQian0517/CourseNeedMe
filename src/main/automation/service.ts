@@ -1,6 +1,7 @@
 import {parseSkill} from './workflows/skill'
 import { Approvals } from './approval'
-import { bulkKeys, permissionKeys, permissions, type Mode, type Modes, type Permission } from '../../shared/permissions'
+import { bulkKeys, permissionKeys, permissionModes, permissions, type Mode, type Modes, type Permission, type PermissionInfo } from '../../shared/permissions'
+import type { PluginLearningPack, PluginPermissionGroup } from '../../shared/plugins'
 import { isGameFrame } from '../classic'
 import { Runtime } from './workflows/runner'
 import { domWatch } from './workflows/dom'
@@ -13,7 +14,7 @@ import { LearningLibrary } from './workflows/library'
 import { join } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { app, nativeImage, type WebFrameMain, type WebContents } from 'electron'
+import { app, nativeImage, type NativeImage, type WebFrameMain, type WebContents } from 'electron'
 import { searchTranscript } from '../../shared/transcriptSearch'
 import type { AiAction, AiState, TranscribeJobInfo } from '../../shared/types'
 import { delta as pixelDelta } from './screen'
@@ -49,11 +50,15 @@ type PageContext = {
   id: number
   origin: string
   wc: WebContents
+  loginAllowed?: boolean
+  loginAuth?: Promise<void>
   frameSnapshot?: { token: string; frame: WebFrameMain; origin: string }
   frameList?: WebFrameMain[]
   spatialFrames?: Map<string,WebFrameMain>
   dispose: () => void
 }
+const loginApprovalRequired = (error: unknown) =>
+  String(error instanceof Error ? error.message : error).includes('LOGIN_PAGE_APPROVAL_REQUIRED')
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
 function site(url: string) {
   try {
@@ -136,82 +141,171 @@ export class Automation {
   }
   private ask = new Set<string>()
   private extra=new Set<string>()
+  private pluginGroups: () => PluginPermissionGroup[] = () => []
+  private pluginPromptList: () => string[] = () => []
+  private pluginPackList: () => PluginLearningPack[] = () => []
+  private pluginAutoApprove: (key: string) => boolean = () => false
+  private pluginSetAutoApprove: (key: string, value: boolean) => Promise<void> = async () => {}
+  usePlugins(
+    groups: () => PluginPermissionGroup[],
+    prompts: () => string[],
+    autoApprove: (key: string) => boolean = () => false,
+    setAutoApprove: (key: string, value: boolean) => Promise<void> = async () => {},
+    packs: () => PluginLearningPack[] = () => [],
+  ) {
+    this.pluginGroups=groups
+    this.pluginPromptList=prompts
+    this.pluginAutoApprove=autoApprove
+    this.pluginSetAutoApprove=setAutoApprove
+    this.pluginPackList=packs
+  }
+  private pluginSignature=''
+  pluginsChanged() {
+    const packs=this.pluginPackList()
+    const signature=JSON.stringify([this.pluginGroups(),this.pluginPromptList(),
+      packs.map(pack=>[pack.id,pack.name,pack.revision,pack.enabled,
+        pack.memory.map(item=>[item.file,item.hash]),pack.skills.map(item=>[item.file,item.hash])])])
+    if(signature===this.pluginSignature)return
+    this.pluginSignature=signature
+    this.prunePermissionState()
+    this.library?.syncPacks(packs)
+    this.publish()
+  }
+  resetPluginLearning(pack: PluginLearningPack, kind: 'memory' | 'skill') {
+    const library=this.learning
+    library.syncPacks(this.pluginPackList())
+    return { count: library.resetPack(pack.id, kind==='memory'?'memory':'workflow') }
+  }
+  pluginFeatureChanged(){
+    if(this.bulkMode==='off')return
+    this.clearBulkMode()
+    this.publish()
+  }
+  private prunePermissionState() {
+    const active=new Map<string,PermissionInfo>()
+    for(const key of permissionKeys)active.set(key,permissions[key])
+    for(const group of this.pluginGroups())for(const permission of group.permissions)active.set(permission.key,permission)
+    const keep=(current:Set<string>,mode:Mode)=>{
+      const next=new Set([...current].filter(key=>{
+        const info=active.get(key)
+        return !!info&&permissionModes(info).includes(mode)
+      }))
+      return next.size===current.size?undefined:next
+    }
+    const extra=keep(this.extra,'allow')
+    if(extra){
+      this.deps.settings.writeExtraPermissions([...extra])
+      this.extra=extra
+    }
+    const ask=keep(this.ask,'ask')
+    if(ask){
+      this.deps.settings.writeAsk([...ask])
+      this.ask=ask
+    }
+  }
+  private permissionInfo(key:string):PermissionInfo|undefined {
+    if(Object.hasOwn(permissions,key))return permissions[key as Permission]
+    for(const group of this.pluginGroups()){
+      const permission=group.permissions.find(item=>item.key===key)
+      if(permission)return permission
+    }
+  }
   private modes():Modes {
     const allowed:Partial<Record<Permission,boolean>>={vault:this.fullVault,uploads:this.browser.uploadsAllowed,history:this.historyAllowed,extensions:this.extensionsAllowed}
-    return Object.fromEntries(permissionKeys.map(k=>[k,this.ask.has(k)?'ask':k==='verification'?'off':(allowed[k]??this.extra.has(k))?'allow':'off'])) as Modes
+    const entries:Record<string,Mode>={}
+    for(const k of permissionKeys)entries[k]=this.ask.has(k)?'ask':(allowed[k]??this.extra.has(k))?'allow':'off'
+    for(const group of this.pluginGroups())for(const p of group.permissions){
+      const available=permissionModes(p)
+      entries[p.key]=available.includes('ask')&&this.ask.has(p.key)?'ask':available.includes('allow')&&this.extra.has(p.key)?'allow':'off'
+    }
+    return entries as Modes
   }
-  private setAsk(key:Permission,value:boolean) {
+  private setAsk(key:string,value:boolean) {
     const next=new Set(this.ask)
     if(value)next.add(key)
     else if(!next.delete(key))return
     this.deps.settings.writeAsk([...next])
     this.ask=next
   }
-  private backup?:Modes
-  private previousManager=true
   private bulkMode:Mode='off'
-  private clearBackup(){
-    if(this.backup)this.deps.settings.writePermissionBackup(null)
-    this.backup=undefined
-    this.bulkMode='off'
+  private setBulkMode(mode:Mode){
+    this.bulkMode=mode
+    this.deps.settings.writeBulkMode(mode)
+  }
+  private clearBulkMode(){
+    if(this.bulkMode!=='off')this.setBulkMode('off')
+  }
+  private isBulkKey(key:string){
+    return bulkKeys.includes(key as Permission)||
+      this.pluginGroups().some(group=>group.permissions.some(permission=>permission.key===key))
+  }
+  private bulkPermissionKeys(){
+    return [
+      ...bulkKeys,
+      ...this.pluginGroups().flatMap(group=>group.permissions.map(permission=>permission.key)),
+    ]
+  }
+  private async applyBulk(mode:Mode){
+    const pluginKeys=new Set(
+      this.pluginGroups().flatMap(group=>group.permissions.map(permission=>permission.key)),
+    )
+    for(const key of this.bulkPermissionKeys()){
+      const info=this.permissionInfo(key)
+      if(!info)continue
+      const available=permissionModes(info)
+      let target:Mode=mode
+      if(!available.includes(mode)){
+        target=mode==='allow'&&available.includes('ask')?'ask':'off'
+      }
+      this.applyMode(key,target)
+      if(pluginKeys.has(key))await this.pluginSetAutoApprove(key,mode==='allow'&&target==='ask')
+    }
   }
   private changing=false
-  async permission(key:Permission|'all',mode:Mode) {
+  async permission(key:string,mode:Mode) {
     if(this.changing)throw Error('请等待上次授权完成')
     this.changing=true
     try{return await this.updatePermission(key,mode)}finally{this.changing=false}
   }
-  private async updatePermission(key:Permission|'all',mode:Mode) {
+  private async updatePermission(key:string,mode:Mode) {
     if(key==='all'){
       if(!['allow','ask','off'].includes(mode))throw Error('无效权限')
-      if(mode===this.bulkMode)return this.state()
       if(mode==='allow' && !await this.approvals.show(this.browser.window!,'all',
-          '同时开启密码管理。点击叉恢复批量设置前的权限。单独修改一项将退出批量模式，其余权限保持不变。',false))return this.state()
+          '同时开启密码管理。将覆盖内置权限和插件注册的权限；叉号可全部关闭。单独修改一项将退出总模式，其余权限保持不变。',false))return this.state()
       this.approvals.clear()
-      if(mode!=='off'){
-        const before=this.backup??this.modes()
-        if(!this.backup)this.previousManager=this.deps.settings.get().passwordManagerEnabled
-        this.deps.settings.writePermissionBackup({...before,previousManager:this.previousManager,bulkMode:mode})
-        this.backup=before
-        try {
-          for(const k of bulkKeys)this.applyMode(k,mode)
-          this.bulkMode=mode
-        } catch(error) {
-          this.restoreModes(before)
-          this.clearBackup()
-          throw error
-        }
-      }else if(this.backup){
-        this.restoreModes(this.backup)
-        this.clearBackup()
-      }
+      await this.applyBulk(mode)
+      this.setBulkMode(mode)
       this.publish()
       return this.state()
     }
-    if(!permissionKeys.includes(key)||!['allow','off','ask'].includes(mode))throw Error('无效权限')
-    if(key==='verification'&&mode==='allow')throw Error('人机验证不能永久授权')
-    if(this.modes()[key]===mode)return this.state()
-    if(mode==='allow' && permissions[key].risk!=='safe') {
-      const detail='开启后所有已连接的 AI 均可使用这项权限，重启后仍有效。'+
-        (key==='vault'&&!this.deps.settings.get().passwordManagerEnabled?'将同时开启密码管理。':'')
+    if(!['allow','off','ask'].includes(mode))throw Error('无效权限')
+    const info=this.permissionInfo(key)
+    if(!info)throw Error('无效权限')
+    if(!permissionModes(info).includes(mode))throw Error(mode==='allow'?'该权限不能永久授权':'无效权限')
+    if(this.modes()[key]===mode){
+      if(this.isBulkKey(key)&&this.bulkMode!=='off'){
+        this.clearBulkMode()
+        this.publish()
+      }
+      return this.state()
+    }
+    if(mode==='allow' && info.risk!=='safe') {
+      const detail=key==='loginPages'
+        ? '开启后所有已连接的 AI 均可操作包含登录、密码或验证码的页面，可读取页面内容、DOM、截图、录制和交互，重启后仍有效。'
+        : '开启后所有已连接的 AI 均可使用这项权限，重启后仍有效。'+
+          (key==='vault'&&!this.deps.settings.get().passwordManagerEnabled?'将同时开启密码管理。':'')
       if(!await this.approvals.show(this.browser.window!,key,detail,false))return this.state()
     }
     this.approvals.clear()
-    if(key!=='verification')this.clearBackup()
+    if(this.isBulkKey(key))this.clearBulkMode()
     this.applyMode(key,mode)
     this.publish()
     return this.state()
   }
-  private restoreModes(before:Modes){
-    for(const k of bulkKeys)this.applyMode(k,before[k])
-    if(!this.previousManager && before.vault==='off'){
-      this.deps.settings.update({passwordManagerEnabled:false})
-      this.passwords.reset()
-      this.deps.broadcastSettings()
-    }
-  }
-  private applyMode(key:Permission,mode:Mode){
-    if(key==='verification'&&mode==='allow')throw Error('人机验证不能永久授权')
+  private applyMode(key:string,mode:Mode){
+    const info=this.permissionInfo(key)
+    if(!info||!permissionModes(info).includes(mode))throw Error(mode==='allow'?'该权限不能永久授权':'无效权限')
+    if(key==='loginPages')for(const g of this.contexts.values())g.loginAllowed=false
     const enabled=mode==='allow'
     if(key==='vault'){
       if(mode!=='off'&&!this.deps.settings.get().passwordManagerEnabled){
@@ -238,14 +332,14 @@ export class Automation {
     this.setAsk(key,mode==='ask')
     this.browser.permissionRevision++
   }
-  private requestOnce(key:Permission,action:string,detail:string,run:()=>Promise<unknown>,decline?:()=>void) {
+  private requestOnce(key:string,action:string,detail:string,run:()=>Promise<unknown>,decline?:()=>void) {
     const tab=this.browser.activeTab, api=this.api, revision=this.revision
     const wc=tab?.wc, url=wc?.getURL(), frame=wc?.mainFrame
     return this.approvals.start(this.browser.window!,key,action,detail,
       ()=>!!api?.url&&api===this.api&&!this.pauseReason&&revision===this.revision&&this.ask.has(key)&&
         tab===this.browser.activeTab&&!!wc&&!wc.isDestroyed()&&wc.mainFrame===frame&&wc.getURL()===url,
       ()=>this.execution.run(revision,run),mode=>{
-        if(key!=='verification')this.clearBackup()
+        if(this.isBulkKey(key))this.clearBulkMode()
         this.applyMode(key,mode)
         this.publish()
       },decline)
@@ -255,7 +349,12 @@ export class Automation {
   private workflowGuard=new AsyncLocalStorage<()=>void>()
   private library?:LearningLibrary
   private get learning(){
-    return this.library??=new LearningLibrary(join(app.getPath('userData'),'learning'),id=>this.deps.settings.enabled(id))
+    if(!this.library){
+      const library=new LearningLibrary(join(app.getPath('userData'),'learning'),id=>this.deps.settings.enabled(id))
+      library.syncPacks(this.pluginPackList())
+      this.library=library
+    }
+    return this.library
   }
   private skillSteps={read:0}
   skillPolicy(change?:{required:boolean;interval:number;first?:boolean}){
@@ -408,6 +507,7 @@ export class Automation {
     private deps: IpcDeps,
     private passwords: Passwords
   ) {
+    this.approvals.describe = (key) => this.permissionInfo(key)
     this.native = new NativeExtensions(deps, () => {
       if(this.workflows.active?.plan.required.some((n:string)=>ownerOfTool(n)?.id==='video'))this.workflows.stop()
       this.recordings.clear()
@@ -434,9 +534,9 @@ export class Automation {
       }
     })
     this.extra=new Set(deps.settings.readExtraPermissions())
-    this.approvals.autoApprove = () => {
+    this.approvals.autoApprove = (key) => {
       const settings = this.deps.settings.get()
-      return settings.developerMode && settings.autoApproveAsk
+      return (settings.developerMode && settings.autoApproveAsk) || this.pluginAutoApprove(key)
     }
     this.ask=new Set(deps.settings.readAsk())
     for(const keys of [this.extra,this.ask]){
@@ -471,31 +571,13 @@ export class Automation {
     this.extensionsAllowed = deps.settings.aiExtensionsAllowed
     try { this.historyAllowed = this.browser.history.hasAiAccess() } catch { this.historyAllowed = false }
     try { this.grant = passwords.readGrant() } catch { this.grant = null }
+    this.bulkMode = deps.settings.readBulkMode()
     if(deps.settings.freshProfile && Object.values(this.modes()).every(m=>m==='off')){
-      deps.settings.writePermissionBackup({...this.modes(),previousManager:deps.settings.get().passwordManagerEnabled,bulkMode:'ask'})
-      deps.settings.writeAsk(bulkKeys.slice())
-      this.ask=new Set(bulkKeys)
+      const initialAsk=bulkKeys.filter(key=>key!=='loginPages')
+      deps.settings.writeAsk(initialAsk)
+      this.ask=new Set(initialAsk)
+      this.setBulkMode('ask')
       deps.settings.update({passwordManagerEnabled:true})
-    }
-    const saved=deps.settings.readPermissionBackup()
-    if(saved?.media && !saved.camera && !saved.microphone){
-      saved.camera=saved.microphone=saved.media
-      delete saved.media
-      deps.settings.writePermissionBackup(saved)
-    }
-    if(saved && typeof saved==='object' && !saved.login){
-      saved.login='off'
-      if(saved.bulkMode==='ask'){
-        this.setAsk('login',true)
-        deps.settings.writePermissionBackup(saved)
-      }else deps.settings.writePermissionBackup(null)
-    }
-    if(saved && bulkKeys.every(k=>['off','ask','allow'].includes(saved[k]))){
-      this.previousManager=saved.previousManager!==false
-      this.backup=saved
-      const modes=this.modes()
-      this.bulkMode=saved.bulkMode==='ask'?'ask':'allow'
-      if(!bulkKeys.every(k=>modes[k]===this.bulkMode))this.clearBackup()
     }
     this.keyboard = new AiKeyboard(this.browser)
     this.mouse = new AiMouse(this.browser)
@@ -558,6 +640,7 @@ export class Automation {
       pauseUntil: this.pauseUntil,
       allAllowed:this.bulkMode==='allow', bulkMode:this.bulkMode,
       permissions:this.modes(),
+      pluginPermissions:this.pluginGroups(),
       historyAllowed: this.historyAllowed,
       uploadsAllowed: this.browser.uploadsAllowed,
       extensionsAllowed: this.extensionsAllowed,
@@ -619,7 +702,7 @@ export class Automation {
     this.publish()
   }
   resetVault() {
-    this.clearBackup()
+    this.clearBulkMode()
     this.approvals.clear()
     this.saveVault(null)
     this.publish()
@@ -665,6 +748,7 @@ export class Automation {
       if (g) {
         this.sheets.clear(id)
         g.memory = undefined
+        g.loginAllowed = false
         g.frameSnapshot = undefined
         g.frameList = undefined
         this.publish()
@@ -680,6 +764,7 @@ export class Automation {
       id,
       origin,
       wc,
+      loginAllowed: false,
 
       dispose: () => {
         wc.off('did-navigate', nav)
@@ -716,7 +801,7 @@ export class Automation {
       const api: LocalApi = new LocalApi((name, args) => {
         if (this.api !== api) throw Error('会话已结束')
         return this.externalTool(name, args)
-      }, name => this.visible(name),id=>this.visible('clip_status')?(this.clips.file(id)??this.recordings.file(id)):undefined)
+      }, name => this.visible(name),id=>this.visible('clip_status')?(this.clips.file(id)??this.recordings.file(id)):undefined,()=>this.pluginPromptList())
       this.api = api
       const win = this.browser.window!
       const close = () => {
@@ -762,13 +847,73 @@ export class Automation {
     )
       throw Error('请切换到目标普通网页')
   }
-  private async execute(g: PageContext, name: string, args: Record<string, any>) {
+  private pageAccess(g?: PageContext) {
+    const mode=this.modes().loginPages
+    if(mode==='allow'||(mode==='ask'&&g?.loginAllowed))
+      return {loginAccess:true,loginGate:false}
+    return {loginAccess:false,loginGate:mode==='ask'}
+  }
+  private async authorizeLoginPage(g: PageContext) {
+    if(g.loginAuth)return g.loginAuth
+    const task=this.promptLoginPageAccess(g)
+    g.loginAuth=task
+    try{await task}finally{if(g.loginAuth===task)g.loginAuth=undefined}
+  }
+  private async promptLoginPageAccess(g: PageContext) {
     this.check(g)
-    const frame = g.wc.mainFrame
+    const url=g.wc.getURL(), frame=g.wc.mainFrame
+    const ensure=()=>{
+      this.check(g)
+      if(g.wc.getURL()!==url||g.wc.mainFrame!==frame)throw Error('页面已变化，请重新确认')
+    }
+    if(this.approvals.autoApprove('loginPages')){
+      if(this.modes().loginPages==='ask')g.loginAllowed=true
+      return
+    }
+    const parent=this.browser.window
+    if(!parent||parent.isDestroyed())throw Error('无法确认页面访问权限')
+    ensure()
+    const detail=g.origin+' · 当前页面包含登录、密码或验证码输入。允许后，本次打开期间可在该页面使用截图、DOM、录制和交互；刷新、跳转或重新打开后需要重新确认。'
+    const choice=await this.approvals.show(parent,'loginPages',detail,true)
+    ensure()
+    if(choice==='never'){
+      this.rememberLoginPagePermission('off')
+      throw Error('用户已关闭登录和密码相关页面操作权限')
+    }
+    if(choice!==true&&choice!=='always')throw Error('用户未允许操作登录和密码相关页面')
+    if(choice==='always'){
+      const persistent=await this.approvals.show(parent,'loginPages',
+        '将持续允许所有已连接的 AI 操作包含登录、密码或验证码的页面，包括截图、DOM、录制和交互，重启后仍有效。确认后也会放行当前页面。',false)
+      ensure()
+      if(persistent!==true)throw Error('未开启登录和密码相关页面操作权限，本次也未放行')
+      this.rememberLoginPagePermission('allow')
+      return
+    }
+    if(this.modes().loginPages==='ask')g.loginAllowed=true
+  }
+  private rememberLoginPagePermission(mode:'allow'|'off'){
+    if(this.isBulkKey('loginPages'))this.clearBulkMode()
+    this.applyMode('loginPages',mode)
+    this.publish()
+  }
+  private async execute(g: PageContext, name: string, args: Record<string, any>, prompt = true) {
+    this.check(g)
+    const frame = g.wc.mainFrame, url = g.wc.getURL()
     args={...args,internalFilePicker:!!this.browser.activeTab?.filesReady?.()}
-    const code =
-      '(' + pageCommand.toString() + ')(' + [g.origin, name, args].map((v) => JSON.stringify(v)).join(',') + ')'
-    const value = await g.wc.executeJavaScriptInIsolatedWorld(4271, [{ code }])
+    const run = async () => {
+      const pageArgs={...args,...this.pageAccess(g),...(prompt?{}:{loginGate:false})}
+      const code =
+        '(' + pageCommand.toString() + ')(' + [g.origin, name, pageArgs].map((v) => JSON.stringify(v)).join(',') + ')'
+      return await g.wc.executeJavaScriptInIsolatedWorld(4271, [{ code }])
+    }
+    let value
+    try { value = await run() } catch (error) {
+      if(!prompt||!loginApprovalRequired(error))throw error
+      await this.authorizeLoginPage(g)
+      this.check(g)
+      if (g.wc.mainFrame !== frame || g.wc.getURL() !== url) throw Error('页面已变化')
+      value = await run()
+    }
     this.check(g)
     if (g.wc.mainFrame !== frame) throw Error('页面已变化')
     return value
@@ -778,33 +923,43 @@ export class Automation {
     const origin = site(frame.url)
     if (!origin || origin !== frame.origin || frame.detached || frame.top !== g.wc.mainFrame)
       throw Error('内嵌页面已变化')
-    const id = randomUUID(),
-      channel = 'course:player:' + id,
-      ipc = frame.ipc
-    const value = await new Promise<any>((resolve, reject) => {
-      const timer = setTimeout(
-        () => {
+    const send = async () => {
+      const id = randomUUID(),
+        channel = 'course:player:' + id,
+        ipc = frame.ipc
+      return await new Promise<any>((resolve, reject) => {
+        const timer = setTimeout(
+          () => {
+            ipc.removeListener(channel, reply)
+            reject(Error(op==='spatial_surface'||args.spatial?'内嵌画布响应超时':'内嵌播放器响应超时'))
+          },
+          (op==='spatial_surface' && args.canvasId)||(op==='frame_rect'&&args.spatial)
+            ? (args.reveal?6000:2500)
+            : op === 'video_list' || op === 'spatial_surface'|| op === 'safe_view' ? 1200 : 12000
+        )
+        function reply(_: Electron.IpcMainEvent, response: any) {
+          clearTimeout(timer)
+          if (response.error) reject(Error(response.error))
+          else resolve(response.value)
+        }
+        ipc.once(channel, reply)
+        try {
+          frame.send('course:player', { id, origin, op, args:{...args,...this.pageAccess(g)} })
+        } catch (err) {
+          clearTimeout(timer)
           ipc.removeListener(channel, reply)
-          reject(Error(op==='spatial_surface'||args.spatial?'内嵌画布响应超时':'内嵌播放器响应超时'))
-        },
-        (op==='spatial_surface' && args.canvasId)||(op==='frame_rect'&&args.spatial)
-          ? (args.reveal?6000:2500)
-          : op === 'video_list' || op === 'spatial_surface'|| op === 'safe_view' ? 1200 : 12000
-      )
-      function reply(_: Electron.IpcMainEvent, response: any) {
-        clearTimeout(timer)
-        if (response.error) reject(Error(response.error))
-        else resolve(response.value)
-      }
-      ipc.once(channel, reply)
-      try {
-        frame.send('course:player', { id, origin, op, args })
-      } catch (err) {
-        clearTimeout(timer)
-        ipc.removeListener(channel, reply)
-        reject(err)
-      }
-    })
+          reject(err)
+        }
+      })
+    }
+    let value
+    try { value = await send() } catch (error) {
+      if(!loginApprovalRequired(error))throw error
+      await this.authorizeLoginPage(g)
+      this.check(g)
+      if (frame.isDestroyed() || frame.detached || frame.top !== g.wc.mainFrame) throw Error('内嵌页面已变化')
+      value = await send()
+    }
     this.check(g)
     if (frame.isDestroyed() || frame.detached || frame.origin !== origin) throw Error('内嵌页面已变化')
     return value
@@ -871,15 +1026,14 @@ export class Automation {
     const region = video
       ? await this.playerOp(g, 'video_frame', args)
       : await this.execute(g, 'browser_screenshot', args)
-    if (!region?.jpeg) {
+    if (!region?.jpeg && !this.pageAccess(g).loginAccess) {
       const children = g.wc.mainFrame.framesInSubtree.filter((f) => f !== g.wc.mainFrame && site(f.url))
-      if (
-        children.length > 48 ||
-        !(
-          await Promise.all(children.map((f) => this.childCommand(g, f, 'safe_view', {}).catch(() => false)))
-        ).every(Boolean)
-      )
-        throw Error('内嵌页面不允许截图')
+      const results = await Promise.all(children.map((f) => this.childCommand(g, f, 'safe_view', {}).catch((error) => {
+        const message = error instanceof Error ? error.message : String(error)
+        // A frame without our preload response cannot expose protected inputs to the host; do not block ordinary pages.
+        return /响应超时|内嵌页面已变化/.test(message)
+      })))
+      if (children.length > 48 || !results.every(Boolean)) throw Error('内嵌页面不允许截图')
     }
     if (!region || g.wc.getURL() !== page) throw Error('此页面不可截图')
     if(args.audioOnly)return {time:0,viewport:region,image:nativeImage.createEmpty()}
@@ -890,22 +1044,34 @@ export class Automation {
     }
     const zoom = g.wc.getZoomFactor() * (this.browser.activeTab?.fit ?? 1)
     if (video && !(await this.execute(g, 'safe_view', {}))) throw Error('登录页禁止截屏')
-    const pendingImage = g.wc.capturePage(
-      video
-        ? {
-            x: Math.max(0, Math.round(region.x * zoom)),
-            y: Math.max(0, Math.round(region.y * zoom)),
-            width: Math.round(region.width * zoom),
-            height: Math.round(region.height * zoom)
-          }
-        : undefined
-    )
-    let timer:ReturnType<typeof setTimeout>|undefined
-    const image=await Promise.race([pendingImage,new Promise<never>((_,reject)=>{
-      timer=setTimeout(()=>reject(Error('画面读取超时，请等待页面就绪')),9000)
-    })]).finally(()=>clearTimeout(timer))
+    const crop = video
+      ? {
+          x: Math.max(0, Math.round(region.x * zoom)),
+          y: Math.max(0, Math.round(region.y * zoom)),
+          width: Math.round(region.width * zoom),
+          height: Math.round(region.height * zoom)
+        }
+      : undefined
+    let image: NativeImage | undefined
+    for (let attempt = 0; attempt < 24; attempt++) {
+      this.check(g)
+      if (g.wc.isDestroyed()) throw Error('请切换到目标普通网页')
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const shot = await Promise.race([g.wc.capturePage(crop), new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(Error('画面读取超时，请等待页面就绪')), 9000)
+        })]).finally(() => clearTimeout(timer))
+        if (!shot.isEmpty()) {
+          image = shot
+          break
+        }
+      } catch (error) {
+        if (error instanceof Error && /超时/.test(error.message)) throw error
+      }
+      await delay(50 + attempt * 10)
+    }
     this.check(g)
-    if (image.isEmpty() || g.wc.getURL() !== page) throw Error('无法获取当前画面')
+    if (!image || g.wc.getURL() !== page) throw Error('无法获取当前画面')
     return {
       time: region.time,
       viewport: video ? undefined : region,
@@ -1116,7 +1282,7 @@ export class Automation {
     const check = (id?: number) => {
       this.guard()
       if ((!once && !this.historyAllowed) || revision !== this.historyRevision)
-        throw Error('用户未授权查看浏览记录，请用户在权限管理中开启浏览记录权限')
+        throw Error('用户未授权查看浏览记录，请用户在 AI权限管理中开启浏览记录权限')
       if (id !== undefined && this.browser.activeTab?.id !== id) throw Error('浏览记录页面已切换')
     }
     check()
@@ -1168,18 +1334,27 @@ export class Automation {
     }
     const dom=async(op:string,args:any,index=-1)=>{
       if(op!=='dispose')check()
-      let result
-      if(index>=0){
-        const child=children[index]
-        if(!child||child.isDestroyed()||child.detached)throw Error('STALE_DOCUMENT')
-        if(op==='dispose'){child.send('course:learning-dispose',key);return}
-        result=await this.childCommand(g,child,'workflow_dom',{key,op,args})
-      }else{
-        const code='('+domWatch.toString()+')(...'+JSON.stringify([key,op,args])+')'
-        result=await wc.executeJavaScriptInIsolatedWorld(4271,[{code}])
+      const run=async()=>{
+        let result
+        if(index>=0){
+          const child=children[index]
+          if(!child||child.isDestroyed()||child.detached)throw Error('STALE_DOCUMENT')
+          if(op==='dispose'){child.send('course:learning-dispose',key);return}
+          result=await this.childCommand(g,child,'workflow_dom',{key,op,args})
+        }else{
+          const access=this.pageAccess(g)
+          const code='('+domWatch.toString()+')(...'+JSON.stringify([key,op,args,!!access.loginAccess,!!access.loginGate])+')'
+          result=await wc.executeJavaScriptInIsolatedWorld(4271,[{code}])
+        }
+        if(op!=='dispose')check()
+        return result
       }
-      if(op!=='dispose')check()
-      return result
+      try{return await run()}catch(error){
+        if(op==='dispose'||!loginApprovalRequired(error))throw error
+        await this.authorizeLoginPage(g)
+        check()
+        return await run()
+      }
     }
     return {check,dom,pending:()=>pending(wc.session,wc.id),
       keepActive:()=>{
@@ -1272,12 +1447,13 @@ export class Automation {
     }
     if (!this.visible(name)) throw Error('EXTENSION_DISABLED')
     if(name==='app_status' && (a.requestLogin||a.requestVerification)){
-      if(a.requestLogin&&a.requestVerification)throw Error('请分别申请登录和人机验证')
+      if(a.requestLogin&&a.requestVerification)throw Error('请分别提交这两项申请')
       const tab=this.browser.activeTab
       const origin=tab&&!tab.incognito&&!tab.wc.isDestroyed()?site(tab.wc.getURL()):null
       if(!origin||this.pauseReason||a.approvalId||a.abandon)throw Error('请在普通网页、服务未暂停时单独申请权限')
       if(a.requestVerification){
-        if(!this.ask.has('verification'))return {authorized:false,origin}
+        const info=this.permissionInfo('verification')
+        if(!info||!permissionModes(info).includes('ask')||!this.ask.has('verification'))return {authorized:false,origin}
         return this.requestOnce('verification','verification',origin+' · 仅本次验证有效，不含后续验证。',
           async()=>({authorized:true,origin,scope:'once',message:'用户已亲自确认，授权 AI 在该网站允许代办的范围内代为完成本次验证。仅本次有效，要求本人操作时请用户接管。'}))
       }
@@ -1293,6 +1469,7 @@ export class Automation {
         memoryPolicy:this.memoryStatus(),
         skillPolicy:this.skillStatus(),
         permissions:this.modes(),
+        pluginPermissions:this.pluginGroups(),
         allAllowed:this.bulkMode==='allow', bulkMode:this.bulkMode,
         version: app.getVersion(),
         actions: !this.pauseReason && !this.approvals.waiting,
@@ -1326,7 +1503,7 @@ export class Automation {
       if (name === 'model_status') return item
       if(once!=='extensions' && this.ask.has('extensions'))return ask('extensions',
         ({model_download:'下载',model_pause:'暂停下载',model_resume:'继续下载',model_select:'切换到'}[name]||'操作')+'模型：'+item.id)
-      if (once!=='extensions' && !this.extensionsAllowed) throw Error('用户未授权自行下载拓展，请在权限管理中开启后再下载或切换模型')
+      if (once!=='extensions' && !this.extensionsAllowed) throw Error('用户未授权自行下载拓展，请在 AI权限管理中开启后再下载或切换模型')
       if (name === 'model_select') {
         if (!item.ready) throw Error('模型尚未就绪，请先下载并等待校验完成')
         transcribe.selectModel(item.id)
@@ -1356,13 +1533,14 @@ export class Automation {
           const before = target.wc.getURL(),
             origin = site(before)
           if (!origin || target.wc.mainFrame.origin !== origin) return null
+          const access=this.pageAccess(this.contexts.get(item.id))
           const code =
             '(' +
             pageCommand.toString() +
             ')(' +
             JSON.stringify(origin) +
             ',"tabs_find",' +
-            JSON.stringify(a) +
+            JSON.stringify({...a,...access}) +
             ')'
           try {
             const hits = await Promise.race([
@@ -1421,7 +1599,7 @@ export class Automation {
               active.wc.mainFrame !== frame || active.wc.getURL() !== before || active.dialogs?.question)
             throw Error('原页面已变化，取消打开链接')
         }
-        const rect = await this.execute(this.context(active.id), 'link_preview', {href:dest.href}).catch(() => null)
+        const rect = await this.execute(this.context(active.id), 'link_preview', {href:dest.href}, false).catch(() => null)
         verify()
         if (rect) {
           const pointer = this.browser.aiPointer
@@ -1525,10 +1703,10 @@ export class Automation {
       this.check(g)
       if (g.wc.getURL() !== url) throw Error('页面已变化')
     }
-    const execute = async (op: string, args = a) => {
+    const execute = async (op: string, args = a, prompt = true) => {
       const binding = g.frameSnapshot
       if (op !== 'browser_click' || !binding || args.snapshot !== binding.token)
-        return this.execute(g, op, args)
+        return this.execute(g, op, args, prompt)
       const frame = binding.frame
       if (frame.isDestroyed() || frame.detached || frame.origin !== binding.origin ||
           !(await this.execute(g, 'safe_view', {}))) throw Error('内嵌页面不可用')
@@ -2114,7 +2292,7 @@ export class Automation {
         return revision === this.vaultRevision && (this.fullVault || (once==='vault' && this.ask.has('vault')))
       })
       this.publish()
-      const next = await execute('page_snapshot', {}).catch(() => null)
+      const next = await execute('page_snapshot', {submitsOnly:true}, false).catch(() => null)
       return { requested: true, snapshot: next?.snapshot, submits: next?.elements.map((el: any) => el.id) ?? [] }
     }
     if (name === 'browser_type' && a.password) {

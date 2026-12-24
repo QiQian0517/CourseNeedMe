@@ -13,6 +13,7 @@ require('./learning-harness.cjs')(async({raw,ui,view,shell,tab,assert,wait})=>{
   await toggle()
   await require('./developer-warning.cjs')()
   await wait(250)
+  assert(await view("document.querySelector('button.entry[title=开发者选项]').nextElementSibling?.title==='设置'"))
   await view(entry+'.click()')
   await wait(250)
   assert.deepEqual(await view("Array.from(document.querySelector('.sidebar select').options,o=>o.value)"),['0','5','10','20'])

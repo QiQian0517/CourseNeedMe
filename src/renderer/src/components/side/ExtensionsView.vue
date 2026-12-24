@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { compareVersions, type InstalledPlugin, type CatalogItem, type PluginState } from '@shared/plugins'
+import type { Mode } from '@shared/permissions'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { extensions, extensionLogo, enabled, type ExtensionId } from '@shared/extensions'
 import { settingsViews } from '../../extensions'
 import { store, extensionSettings, toast, errorMessage } from '../../store'
 import { downloading, transfer } from '../../pluginTransfer'
 import SideHeader from './SideHeader.vue'
+import PermissionRow from './PermissionRow.vue'
 
 const busy = ref(false)
 const tab = ref<'已下载' | '搜索' | '导入'>('已下载')
@@ -298,6 +300,68 @@ watch(
   { immediate: true },
 )
 const blocked = (id: ExtensionId) => id === 'video' && missing.value && !enabled(store.settings, id)
+const permissionBusy = ref(false)
+function pluginPermissionMode(item: InstalledPlugin, key: string): Mode {
+  const mode = store.ai?.permissions[key] ?? 'off'
+  return mode === 'ask' && item.automation?.autoApprove === key && item.features.autoApprove
+    ? 'allow'
+    : mode
+}
+async function selectPluginPermission(key: string, mode: Mode) {
+  const item = current.value
+  if (busy.value || permissionBusy.value || featureBusy.value || !item?.enabled) return
+  permissionBusy.value = true
+  try {
+    if (item.automation?.autoApprove === key) {
+      if (mode === 'allow') {
+        if ((store.ai?.permissions[key] ?? 'off') !== 'ask')
+          store.ai = await api.invoke('ai.permission', key, 'ask')
+        if (!item.features.autoApprove)
+          sync(await api.invoke('plugins.feature', item.id, 'autoApprove', true, item.revision))
+      } else {
+        if (item.features.autoApprove)
+          sync(await api.invoke('plugins.feature', item.id, 'autoApprove', false, item.revision))
+        if (mode === 'off' || (store.ai?.permissions[key] ?? 'off') !== 'ask')
+          store.ai = await api.invoke('ai.permission', key, mode)
+      }
+    } else {
+      store.ai = await api.invoke('ai.permission', key, mode)
+    }
+  } catch (err) {
+    toast('error', errorMessage(err))
+  } finally {
+    permissionBusy.value = false
+  }
+}
+const featureBusy = ref(false)
+const learningBusy = ref(false)
+async function resetPluginLearning(item: InstalledPlugin, kind: 'memory' | 'skill') {
+  if (busy.value || featureBusy.value || permissionBusy.value || learningBusy.value) return
+  learningBusy.value = true
+  try {
+    await api.invoke('plugins.resetLearning', item.id, kind, item.revision)
+    toast('success', kind === 'memory' ? '已重置插件内置记忆' : '已重置插件内置 SKILL')
+  } catch (err) {
+    toast('error', errorMessage(err))
+  } finally {
+    learningBusy.value = false
+  }
+}
+async function setPluginFeature(
+  item: InstalledPlugin,
+  feature: keyof InstalledPlugin['features'],
+  value: boolean,
+) {
+  if (busy.value || featureBusy.value || permissionBusy.value || !item.enabled) return
+  featureBusy.value = true
+  try {
+    sync(await api.invoke('plugins.feature', item.id, feature, value, item.revision))
+  } catch (err) {
+    toast('error', errorMessage(err))
+  } finally {
+    featureBusy.value = false
+  }
+}
 async function toggle(id: ExtensionId) {
   if (blocked(id)) return
   busy.value = true
@@ -457,8 +521,72 @@ async function toggle(id: ExtensionId) {
           补齐依赖
         </button>
       </template>
-      <p>网页范围 · {{ scope(current.matches) }}</p>
-      <p class="warning">
+      <p v-if="current.matches.length">网页范围 · {{ scope(current.matches) }}</p>
+      <div
+        v-if="current.automation?.mouseCurves || current.automation?.autoApprove || current.permissions.length"
+        class="plugin-switches"
+        :data-plugin-switches="current.id"
+      >
+        <div v-if="current.automation?.mouseCurves" class="plugin-feature" :data-plugin-feature="current.id">
+          <div class="line feature-line">
+            <strong>鼠标随机轨迹</strong>
+            <button
+              role="switch"
+              aria-label="鼠标随机轨迹"
+              :aria-checked="current.features.mouseCurves"
+              :disabled="busy || permissionBusy || featureBusy || !current.enabled"
+              @click="setPluginFeature(current, 'mouseCurves', !current.features.mouseCurves)"
+            >
+              <span></span>
+            </button>
+          </div>
+          <p>开启后，AI 的移动、点击和拖动默认从插件提供的录制轨迹中随机选择并适配起终点；mouse_drag 与 mouse_path 可传 humanize=false 保持标准直线或精确路径；关闭后恢复默认移动。</p>
+        </div>
+        <PermissionRow
+          v-for="permission in current.permissions"
+          :key="permission.key"
+          :name="permission.key"
+          :info="permission"
+          :allow-auto-approve="current.automation?.autoApprove === permission.key"
+          :mode="pluginPermissionMode(current, permission.key)"
+          :busy="busy || permissionBusy || featureBusy || !current.enabled"
+          @select="selectPluginPermission(permission.key, $event)"
+        />
+      </div>
+      <div
+        v-if="current.learning?.memory?.length || current.learning?.skills?.length"
+        class="plugin-learning"
+        :data-plugin-learning="current.id"
+      >
+        <div v-if="current.learning?.memory?.length" class="line feature-line">
+          <strong>内置记忆 · {{ current.learning.memory.length }} 条</strong>
+          <button
+            class="btn"
+            data-plugin-reset="memory"
+            :disabled="busy || permissionBusy || featureBusy || learningBusy"
+            @click="resetPluginLearning(current, 'memory')"
+          >
+            重置记忆
+          </button>
+        </div>
+        <div v-if="current.learning?.skills?.length" class="line feature-line">
+          <strong>内置 SKILL · {{ current.learning.skills.length }} 个</strong>
+          <button
+            class="btn"
+            data-plugin-reset="skill"
+            :disabled="busy || permissionBusy || featureBusy || learningBusy"
+            @click="resetPluginLearning(current, 'skill')"
+          >
+            重置SKILL
+          </button>
+        </div>
+        <p>原版保存在插件文件夹中。重置会恢复被修改或删除的内置条目；关闭插件不会删除已保留的记录。</p>
+      </div>
+      <details v-if="current.prompts.length">
+        <summary>注入提示词 · {{ current.prompts.length }} 条</summary>
+        <p v-for="(text, i) in current.prompts" :key="i">{{ text }}</p>
+      </details>
+      <p v-if="current.matches.length" class="warning">
         插件能读取和修改这些普通网页，包括已登录页面，可能发送网页数据。仅启用可信代码。关闭脚本会刷新相关标签页。
       </p>
       <div v-if="confirm === 'enable'" class="line">
@@ -653,7 +781,7 @@ async function toggle(id: ExtensionId) {
     </template>
     <p v-for="error in state.errors" :key="error" class="note warning">{{ error }}</p>
     <p v-if="tab === '已下载' && store.ai?.extensionsAllowed" class="note">
-      已允许 AI 自行开启拓展，可在「AI 控制 → 权限管理」撤销。
+      已允许 AI 自行开启拓展，可在「AI 控制 → AI权限管理」撤销。
     </p>
   </section>
 </template>
@@ -745,6 +873,37 @@ form {
 article + article,
 .preference {
   border-top: 1px solid var(--border);
+}
+.plugin-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 8px 0 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.feature-line {
+  min-height: 26px;
+}
+.plugin-feature p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.plugin-learning {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.plugin-learning p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
 }
 .cadence input { width: 88px; flex: none; }
 .logo {

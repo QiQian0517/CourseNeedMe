@@ -2,11 +2,12 @@ import { app, shell, type WebContents } from 'electron'
 import { promises as fs, watch, type FSWatcher } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { checkHistory, resolvePackages, satisfies } from './pluginResolve'
-import type { PluginChoice, PluginState, Registry } from '../shared/plugins'
+import type { PluginChoice, PluginFeatures, PluginLearningPack, PluginPermissionGroup, PluginState, Registry } from '../shared/plugins'
 import type { IpcDeps } from './ipc'
 import type { NativeExtensions } from './extensions'
 import { setClassicAssets } from './classic'
 import { catalog, loadPackage, localFile, fetchPin, remote, source, type Package } from './pluginPackage'
+import type { MouseCurve } from './automation/mouseCurve'
 
 type Entry = Package & { folder: string; world: number; stamp: string }
 const message = (e: unknown) => String(e instanceof Error ? e.message : e).slice(0, 240)
@@ -20,7 +21,9 @@ export class Plugins {
   private catalogPath = join(app.getPath('userData'), 'plugin-catalog.json')
   private bindings = new Map<string, { folder: string; revision: string; registry?: string }>()
   private bindingPath = join(app.getPath('userData'), 'plugin-sources.json')
+  private featurePath = join(app.getPath('userData'), 'plugin-features.json')
   private grants = new Map<string, string>()
+  private features = new Map<string, Partial<PluginFeatures>>()
   private items = new Map<string, Entry>()
   private errors: string[] = []
   private attached = new Map<WebContents, Set<number>>()
@@ -33,7 +36,83 @@ export class Plugins {
   constructor(
     private deps: IpcDeps,
     private native: NativeExtensions,
-  ) {}
+    private onChange?: () => void,
+  ) {
+    deps.browser.mouseCurves = () => this.activeMouseCurves()
+  }
+
+  activeMouseCurves(): MouseCurve[] {
+    return this.ordered()
+      .filter((e) => this.active(e) && this.featureEnabled(e, 'mouseCurves'))
+      .flatMap((e) => e.mouseCurves)
+  }
+  private learningPackOf(e: Entry): PluginLearningPack | undefined {
+    if (!e.learning.memory.length && !e.learning.skills.length) return
+    return {
+      id: e.info.id,
+      name: e.info.name,
+      revision: e.revision,
+      enabled: this.active(e),
+      memory: e.learning.memory,
+      skills: e.learning.skills,
+    }
+  }
+  learningPacks(): PluginLearningPack[] {
+    return this.ordered()
+      .map((e) => this.learningPackOf(e))
+      .filter((pack): pack is PluginLearningPack => !!pack)
+  }
+  learningPack(id: string, revision: string) {
+    return this.queue(async () => {
+      await this.scan(true)
+      const e = this.items.get(id)
+      if (!e || e.revision !== revision) throw Error('插件已变化，请重新检查')
+      const pack = this.learningPackOf(e)
+      if (!pack) throw Error('插件未提供内置记忆或 SKILL')
+      return pack
+    })
+  }
+  autoApprovePermission(key: string): boolean {
+    return this.ordered().some(
+      (e) =>
+        this.active(e) &&
+        e.info.automation?.autoApprove === key &&
+        this.featureEnabled(e, 'autoApprove'),
+    )
+  }
+  setAutoApprovePermission(key: string, value: boolean) {
+    return this.queue(async () => {
+      await this.scan(true)
+      const previous = new Map<string, Partial<PluginFeatures> | undefined>()
+      for (const e of this.ordered()) {
+        if (!this.active(e) || e.info.automation?.autoApprove !== key) continue
+        if (this.featureEnabled(e, 'autoApprove') === value) continue
+        previous.set(e.info.id, this.features.get(e.info.id))
+        this.features.set(e.info.id, { ...this.features.get(e.info.id), autoApprove: value })
+      }
+      if (!previous.size) return
+      try {
+        await this.persistFeatures()
+      } catch (err) {
+        for (const [id, before] of previous) {
+          if (before) this.features.set(id, before)
+          else this.features.delete(id)
+        }
+        throw err
+      }
+      this.notify()
+    })
+  }
+  activePermissionGroups(): PluginPermissionGroup[] {
+    return this.ordered()
+      .filter((e) => this.active(e) && e.info.id !== 'classic' && e.info.permissions.length > 0)
+      .map((e) => ({ id: e.info.id, name: e.info.name, permissions: e.info.permissions }))
+  }
+  activePrompts(): string[] {
+    return this.ordered()
+      .filter((e) => this.active(e) && e.info.id !== 'classic')
+      .flatMap((e) => e.info.prompts)
+  }
   private queue<T>(task: () => Promise<T>): Promise<T> {
     const next = this.pending.then(task)
     this.pending = next.then(
@@ -55,6 +134,9 @@ export class Plugins {
     } catch {}
     try {
       this.bindings = new Map(JSON.parse(await fs.readFile(this.bindingPath, 'utf8')))
+    } catch {}
+    try {
+      this.features = new Map(JSON.parse(await fs.readFile(this.featurePath, 'utf8')))
     } catch {}
     this.deps.browser.pluginReady = (wc) => this.attach(wc)
     this.deps.browser.pluginForget = (wc) => this.attached.delete(wc)
@@ -87,6 +169,10 @@ export class Plugins {
         registry: this.bindings.get(e.info.id)?.registry,
         revision: e.revision,
         folder: e.folder,
+        features: {
+          mouseCurves: this.featureEnabled(e, 'mouseCurves'),
+          autoApprove: this.featureEnabled(e, 'autoApprove'),
+        },
         official:
           e.info.id === 'classic' ||
           (e.verified &&
@@ -104,18 +190,26 @@ export class Plugins {
       ? this.deps.settings.enabled('classic')
       : this.grants.get(e.info.id) === e.revision
   }
+  private featureEnabled(e: Entry, feature: keyof PluginFeatures) {
+    return this.features.get(e.info.id)?.[feature] ?? feature === 'mouseCurves'
+  }
   private notify() {
     const state = this.state(),
       serialized = JSON.stringify(state)
     if (this.previous !== serialized) {
       this.previous = serialized
       this.deps.browser.send('plugins', state)
+      this.onChange?.()
     }
     return state
   }
   private async persist() {
     await fs.writeFile(this.prefs + '.tmp', JSON.stringify([...this.grants]))
     await fs.rename(this.prefs + '.tmp', this.prefs)
+  }
+  private async persistFeatures() {
+    await fs.writeFile(this.featurePath + '.tmp', JSON.stringify([...this.features]), 'utf8')
+    await fs.rename(this.featurePath + '.tmp', this.featurePath)
   }
   private ordered() {
     const visited = new Set<string>(),
@@ -188,6 +282,34 @@ export class Plugins {
                 '。请更改新插件 ID。',
             )
             if (keep === previous) continue
+          }
+          const conflict = [...next.values()].find(
+            (other) =>
+              other.info.id !== entry.info.id &&
+              other.info.permissions.some((used) =>
+                entry.info.permissions.some((item) => item.key === used.key),
+              ),
+          )
+          if (conflict) {
+            const key = entry.info.permissions.find((item) =>
+              conflict.info.permissions.some((used) => used.key === item.key),
+            )?.key
+            const rank = (candidate: Entry) =>
+              (this.active(candidate) ? 2 : 0) +
+              (this.items.get(candidate.info.id)?.folder === candidate.folder ? 1 : 0)
+            const loser = rank(entry) > rank(conflict) ? conflict : entry
+            const winner = loser === entry ? conflict : entry
+            if (loser === conflict) next.delete(conflict.info.id)
+            this.errors.push(
+              '权限标识冲突 · ' +
+                loser.folder +
+                ' 的权限 ' +
+                key +
+                ' 已被 ' +
+                winner.folder +
+                ' 使用，忽略该插件。',
+            )
+            if (loser === entry) continue
           }
           next.set(entry.info.id, entry)
         } catch (err) {
@@ -341,6 +463,28 @@ export class Plugins {
       return this.notify()
     })
   }
+  feature(id: string, feature: keyof PluginFeatures, value: boolean, revision: string) {
+    return this.queue(async () => {
+      await this.scan(true)
+      const e = this.items.get(id)
+      if (!e || e.revision !== revision) throw Error('插件已变化，请重新检查')
+      if ((feature !== 'mouseCurves' && feature !== 'autoApprove') || typeof value !== 'boolean')
+        throw Error('无效插件功能')
+      if (feature === 'mouseCurves' ? !e.info.automation?.mouseCurves : !e.info.automation?.autoApprove)
+        throw Error('插件未提供此功能')
+      if (!this.active(e)) throw Error('请先开启插件')
+      const previous = this.features.get(id)
+      this.features.set(id, { ...previous, [feature]: value })
+      try {
+        await this.persistFeatures()
+      } catch (err) {
+        if (previous) this.features.set(id, previous)
+        else this.features.delete(id)
+        throw err
+      }
+      return this.notify()
+    })
+  }
   remove(id: string, revision: string) {
     return this.queue(async () => {
       await this.scan()
@@ -351,6 +495,7 @@ export class Plugins {
       const dir = join(this.root, e.folder)
       if (dirname(dir) !== this.root || !(await fs.lstat(dir)).isDirectory()) throw Error('插件路径异常')
       await shell.trashItem(dir)
+      if (this.features.delete(id)) await this.persistFeatures()
       return this.scan()
     })
   }

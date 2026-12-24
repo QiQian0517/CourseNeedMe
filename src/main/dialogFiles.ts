@@ -114,7 +114,7 @@ export function interceptFiles(wc:WebContents, layer:DialogLayer, controlled:()=
       }
       if(!shared && controlled()){
         const action=await layer.ask({kind:'file',origin,cancel:'取消',accept:'选择本机文件',
-          human:true,message:'AI 上传本地文件尚未授权。可在右侧 AI 控制的「权限管理」开启，或由用户手动选择。'})
+          human:true,message:'AI 上传本地文件尚未授权。可在右侧 AI 控制的「AI权限管理」开启，或由用户手动选择。'})
         if(action===null||!valid())return
       }
       const files=await chooseFiles(layer,origin,info.mode==='selectMultiple',valid,shared)

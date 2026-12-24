@@ -4,14 +4,18 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { extensions } from '../shared/extensions'
+import { permissionKeys } from '../shared/permissions'
 import { compareVersions, type PluginPin, type PluginInfo, type Registry } from '../shared/plugins'
+import type { MouseCurve } from './automation/mouseCurve'
 import { classicDigests } from './official'
+import { parsePackMemory, parsePackSkill } from './automation/workflows/pack'
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
 const part = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/
 export const safeName = (s: string) =>
   part.test(s) && !s.endsWith('.') && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])([.]|$)/i.test(s)
 const filename = z.string().refine((s) => s.split('/').length <= 6 && s.split('/').every(safeName))
+const docFile = filename.refine((s) => /\.md$/i.test(s), '学习资料需要 Markdown (.md) 文件')
 const label = z.string().trim().min(1).max(100)
 const version = z
   .string()
@@ -45,6 +49,92 @@ const release = z
   .object({ version, url: online.refine((v) => v.endsWith('/plugin.json')), sha256: digest })
   .strict()
 const dependency = release.extend({ id })
+const automation = z
+  .object({
+    mouseCurves: filename.optional(),
+    autoApprove: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{1,63}$/)
+      .optional(),
+  })
+  .strict()
+  .refine((value) => value.mouseCurves || value.autoApprove, 'automation 至少需要声明一项能力')
+const pluginPermission = z
+  .object({
+    key: z.string().regex(/^[a-z][a-z0-9_-]{1,63}$/),
+    label,
+    description: z.string().trim().min(1).max(600),
+    risk: z.enum(['security', 'privacy', 'safe']),
+    modes: z
+      .array(z.enum(['off', 'ask', 'allow']))
+      .min(1)
+      .max(3)
+      .default(['off', 'ask', 'allow']),
+  })
+  .strict()
+  .refine(
+    (p) => p.modes.includes('off') && p.modes.some((mode) => mode !== 'off') && new Set(p.modes).size === p.modes.length,
+    '权限 modes 必须包含 off 和至少一种可用模式，且不能重复',
+  )
+const prompt = z.string().trim().min(1).max(2000)
+const learning = z
+  .object({
+    memory: z.array(docFile).max(64).default([]),
+    skills: z.array(docFile).max(64).default([]),
+  })
+  .strict()
+  .refine((value) => {
+    const files = [...value.memory, ...value.skills]
+    return files.length > 0 && new Set(files).size === files.length
+  }, 'learning 至少声明一个记忆或技能文件，且路径不能重复')
+const finite = z.number().refine(Number.isFinite, '必须是有限数字')
+const positive = z.number().refine((n) => Number.isFinite(n) && n > 0, '必须为正数')
+const mouseCurve = z
+  .object({
+    distance: positive,
+    duration: positive,
+    points: z.array(z.tuple([finite, finite, finite])).min(2).max(10000),
+  })
+  .strict()
+const mouseCurvesData = z
+  .object({ version: z.literal(1), curves: z.array(mouseCurve).min(1).max(512) })
+  .strict()
+function parseMouseCurves(bytes: Buffer): MouseCurve[] {
+  let value: unknown
+  try {
+    value = JSON.parse(bytes.toString())
+  } catch {
+    throw Error('鼠标曲线文件不是有效 JSON')
+  }
+  let parsed: z.infer<typeof mouseCurvesData>
+  try {
+    parsed = mouseCurvesData.parse(value)
+  } catch (err) {
+    throw Error('鼠标曲线数据格式无效：' + (err instanceof Error ? err.message.slice(0, 200) : '未知错误'))
+  }
+  let total = 0
+  for (const [index, curve] of parsed.curves.entries()) {
+    const n = index + 1
+    total += curve.points.length
+    const first = curve.points[0]
+    const last = curve.points.at(-1)!
+    if (first[0] !== 0 || first[1] !== 0 || first[2] !== 0)
+      throw Error(`鼠标曲线第 ${n} 条起点必须是 [0,0,0]`)
+    if (last[0] !== curve.duration || last[1] !== 1 || last[2] !== 0)
+      throw Error(`鼠标曲线第 ${n} 条终点必须是 [duration,1,0]`)
+    for (let i = 0; i < curve.points.length; i++) {
+      const [t, nx, ny] = curve.points[i]
+      if (t < 0 || t > curve.duration)
+        throw Error(`鼠标曲线第 ${n} 条第 ${i + 1} 个采样时间超出范围`)
+      if (i > 0 && t < curve.points[i - 1][0])
+        throw Error(`鼠标曲线第 ${n} 条第 ${i + 1} 个采样时间倒序`)
+      if (Math.abs(nx) > 1000 || Math.abs(ny) > 1000)
+        throw Error(`鼠标曲线第 ${n} 条第 ${i + 1} 个采样坐标超出范围`)
+    }
+  }
+  if (total > 100000) throw Error('鼠标曲线采样点总数超过 100000')
+  return parsed.curves
+}
 const description = z.object({
   id,
   name: label,
@@ -74,6 +164,10 @@ const meta = description.extend({
   version,
   keywords: description.shape.keywords.optional().default([]),
   dependencies: z.array(dependency).max(64).default([]),
+  automation: automation.optional(),
+  learning: learning.optional(),
+  permissions: z.array(pluginPermission).max(16).default([]),
+  prompts: z.array(prompt).max(16).default([]),
   matches: z
     .array(
       z
@@ -249,9 +343,42 @@ export async function loadPackage(read: Read, expected?: PluginPin) {
   const classic = m.id === 'classic'
   if (classic ? !classicDigests.has(sha256) : extensions.some((e) => e.id === m.id))
     throw Error('保留标识或官方清单校验失败')
-  if (!classic && (!m.matches.length || !(m.scripts.length + m.styles.length)))
-    throw Error('请声明 matches 和脚本或样式')
-  const names = new Set([...m.scripts, ...m.styles, ...Object.keys(m.files)])
+  const page = m.scripts.length + m.styles.length > 0
+  if (!classic) {
+    if (page && !m.matches.length) throw Error('请声明 matches 和脚本或样式')
+    if (!page && m.matches.length) throw Error('未声明网页脚本或样式时不能设置 matches')
+    if (!page && !m.automation && !m.permissions.length && !m.prompts.length && !m.learning)
+      throw Error('请声明网页脚本、样式、自动化数据、权限、提示词或学习资料')
+  }
+  const builtin = new Set<string>(permissionKeys)
+  const registered = new Set<string>()
+  for (const permission of m.permissions) {
+    if (registered.has(permission.key)) throw Error('权限标识不能重复：' + permission.key)
+    registered.add(permission.key)
+    if (
+      builtin.has(permission.key) ||
+      permission.key === 'all' ||
+      permission.key === 'developer' ||
+      permission.key === 'media'
+    )
+      throw Error('权限标识与内置权限冲突：' + permission.key)
+  }
+  if (m.prompts.reduce((total, text) => total + text.length, 0) > 16000)
+    throw Error('提示词总长度不能超过 16000 字')
+  if (m.automation?.autoApprove) {
+    const key = m.automation.autoApprove
+    const permission = m.permissions.find((item) => item.key === key)
+    if (!permission || !permission.modes.includes('ask'))
+      throw Error('automation.autoApprove 必须引用声明了 ask 模式的插件权限：' + key)
+  }
+  const names = new Set([
+    ...m.scripts,
+    ...m.styles,
+    ...(m.automation?.mouseCurves ? [m.automation.mouseCurves] : []),
+    ...(m.learning?.memory ?? []),
+    ...(m.learning?.skills ?? []),
+    ...Object.keys(m.files),
+  ])
   if (
     names.size > 64 ||
     new Set(['plugin.json', ...Array.from(names, (n) => n.toLowerCase())]).size !== names.size + 1
@@ -270,6 +397,14 @@ export async function loadPackage(read: Read, expected?: PluginPin) {
     revision.update(hash(data))
   }
   const info: PluginInfo = { ...meta.parse(JSON.parse(bytes.toString())), sha256 }
+  const mouseCurves = m.automation?.mouseCurves ? parseMouseCurves(files.get(m.automation.mouseCurves)!) : []
+  const memory = (m.learning?.memory ?? []).map((file) => parsePackMemory(m.id, file, files.get(file)!.toString()))
+  const skills = (m.learning?.skills ?? []).map((file) => parsePackSkill(m.id, file, files.get(file)!.toString()))
+  const skillNames = new Set<string>()
+  for (const skill of skills) {
+    if (skillNames.has(skill.skillName)) throw Error('SKILL 名称重复：' + skill.skillName)
+    skillNames.add(skill.skillName)
+  }
   return {
     info,
     files,
@@ -277,6 +412,8 @@ export async function loadPackage(read: Read, expected?: PluginPin) {
     revision: revision.digest('hex'),
     scripts: m.scripts.map((f) => files.get(f)!.toString()),
     styles: m.styles.map((f) => files.get(f)!.toString()),
+    mouseCurves,
+    learning: { memory, skills },
   }
 }
 export type Package = Awaited<ReturnType<typeof loadPackage>>

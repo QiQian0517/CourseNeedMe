@@ -2,7 +2,7 @@
 
 CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面浏览器。连接 Codex 等本机 AI 工具后，你可以让它浏览网页、对比资料、操作表单或阅读课程视频。浏览器还支持视频下载和本地语音转写。
 
-[下载 v2.8.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.8.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v2.9.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.9.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
 
 ## v2 · 让 AI 帮你读网页、看课程、操作浏览器
 
@@ -10,7 +10,7 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 - **看课程**　让 AI 先检索字幕或本地转写，定位相关时间段，再用拼图预览和单帧截图核对课件。可以只转写指定片段。
 - **随时接管**　在右侧手动开启服务，通过本机 HTTP 或 MCP 接入 AI。左侧显示 AI 的操作过程，点击或滚动即可接管。无痕页不向 AI 开放，敏感功能需[单独授权](#ai-control)。
 
-**[v2.8.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.8.0) · 长期记忆与技能查阅**　AI 开始任务时会先查阅记忆和技能，长任务中按独立间隔复查。新增可选的鼠标点按模式、AI 新标签页默认显示设置，并修复多标签页时新建按钮被挤出的问题。[了解使用方法](docs/learning.md)。
+**[v2.9.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.9.0) · 登录页授权与插件能力扩展**　登录和密码页面可单独授权，询问模式按页面一次性放行；AI权限管理统一覆盖内置与插件权限。插件可声明权限、提示词和内置记忆 / SKILL 整合包，详情页可重置原版。修复内嵌框架坐标点击、登录表单输入与弹窗截图等问题。[插件协议](plugins/README.md)。
 
 **[v2.6.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.6.0) · 三个独立拓展**　用长期记忆保存经验，用工作流（SKILL）复用步骤，用快速响应捕捉短暂事件。三者可以分别开启和授权。视频、下载和转写合并为一个侧栏入口，硬件加速运行库支持单独删除。
 
@@ -22,7 +22,7 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 
 **v2.3.0 · 原生拓展、长期记忆与本地工作流**　AI 可以检索和更新操作经验，监听短暂事件，使用连续路径绘图、画布分析、截图拼图和音视频片段。打开「拓展 → 视频理解 → 设置」可选[转写硬件加速](docs/asr-hardware.md)，默认只使用已安装的后端。
 
-**v2.2.0** 新增 AI 按需下载和切换转写模型，可在「AI 控制 → 权限管理」中开启。
+**v2.2.0** 新增 AI 按需下载和切换转写模型，可在「AI 控制 → AI权限管理」中开启。
 
 **v2.1.0** 改进了鼠标、键盘和接管体验。AI 可以悬停、拖动、使用组合键，并通过局部截图和页面差异核对操作结果。
 
@@ -30,14 +30,14 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/CourseNeedMe-2.8.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/CourseNeedMe-2.8.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/CourseNeedMe-2.8.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/CourseNeedMe-2.8.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/CourseNeedMe-2.9.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/CourseNeedMe-2.9.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/CourseNeedMe-2.9.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/CourseNeedMe-2.9.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
 **Mac 首次打开被拦截？** 查看 [Mac 安全验证指南（中英文图解）](docs/mac-security.md)，核对安装包并找到「仍要打开」（Open Anyway）。
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.8.0.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.9.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 
@@ -97,11 +97,12 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - 浏览记录通过地址栏的时钟按钮或 Ctrl+H 打开为独立内部标签页。AI 使用单独的只读临时页，连续查询时复用，调用 `history_open` 并传入最近一页返回的 `id` 可打开原始网址。下一次非历史操作自动关闭临时页，保留手动打开的历史页及右侧栏。内部页不提供网页截图或 DOM 操作。
 - Dev 新增[图形与空间理解](docs/spatial.md)。AI 可检索、筛选和分页读取可访问的场景对象，按需控制相机，或使用画布手势。该拓展不占用独立侧栏。
 - 在右侧第二项「拓展」管理原生、官方及第三方插件。视频理解需要至少一款已下载的转写模型。在关闭状态下也可进入齿轮设置下载，中文推荐 SenseVoice。删除最后一款模型将自动关闭视频理解。关闭后只保留 `extension_video` 入口，暂停下载，停止转写与截帧，保留模型和记录。参见[原生拓展接入协议](docs/native-extensions.md)。
-- **权限管理**。点击权限名称展开风险说明。× 关闭，? 每次询问，✓ 持续允许。紫色表示隐私风险，红色表示安全风险。「全部权限」可一键设为询问或允许，点叉恢复批量设置前的状态，单独调整一项会退出总开关并保留其他项。系统确认和未开放功能不受总开关影响。
+- **AI权限管理**。点击权限名称展开风险说明。× 关闭，? 每次询问，✓ 持续允许。紫色表示隐私风险，红色表示安全风险。权限名称统一以「允许 AI …」开头，例如允许 AI 上传文件、允许 AI 授权网站获取位置。「全部权限」覆盖内置权限和已启用插件注册的权限：× 全部关闭，? 全部询问，✓ 全部允许，不再恢复批量设置前的状态。单独调整一项会退出总开关，其余权限保持不变。系统确认和未开放功能不受总开关影响。
 - **一次性审批**。客户端读取 `app_status.permissions`。模式为 `ask` 时可发起操作。返回 `APPROVAL_PENDING` 后，每两秒调用 `app_status` 并传入 `approvalId`（对应 `approval.id`）。完成时读取 `approval.result`，不要重复执行。放弃等待时传入 `abandon` 和同一编号。文件授权覆盖一次选取和提交，网站可能立即接收所选文件。
-- 「AI 控制 → 权限管理 → 拓展和模型 → 允许 AI 开启和下载拓展」在新配置中默认询问，可在服务关闭时调整，跨重启保留。已授权的 AI 可通过 `extension_video` 开启「视频理解」。目前仅支持随应用安装的原生拓展，工具和插件暂未开放。视频理解开启后，AI 可用 `model_list` 和 `model_status` 查询大小和进度。授权后可用 `model_download` 按需下载单款模型，每两秒查询一次状态，就绪后用 `model_select` 切换。支持 `model_pause` 和 `model_resume`，不提供删除接口。撤销授权或停止服务会暂停 AI 发起的下载，保留已下载部分。
-- 「AI 控制 → 权限管理 → 浏览记录 → 允许 AI 查看浏览记录」在新配置中默认询问。无需启动服务即可授权或撤销，关闭服务和重启应用都会保留选择。REST 和 MCP 始终列出 `history_list` 和 `history_open`，未授权调用会明确提示。开启后可按 `query` 搜索标题和网址，按 `offset`、`limit` 分页。只返回普通浏览记录的编号、标题、去除查询参数与片段的网址和访问时间，不提供删除接口。此权限独立于密码箱，不影响普通标签页的前进、后退。
-- 邮箱、手机号、社交账号等登录由提示词约束，AI 在询问模式下通过 `app_status({requestLogin:true})` 申请本次登录。该设置不会强制阻断普通网页操作。新配置的常规权限默认询问。人机验证由提示词约束，默认禁止，不参与批量设置。仅限网站允许代办且用户单次确认的情形。在「AI 控制 → 权限管理 → 密码和登录」打开「允许输入已保存密码并执行登录操作」后，AI 可重复使用所有匹配账号。可在服务关闭时授权或撤销，授权跨重启保留，直到撤销或关闭密码管理。普通页面沿用浏览器的 Cookie 和 IndexedDB，是否保持登录由网站决定。
+- 「AI 控制 → AI权限管理 → 拓展和模型 → 允许 AI 开启和下载拓展」在新配置中默认询问，可在服务关闭时调整，跨重启保留。已授权的 AI 可通过 `extension_video` 开启「视频理解」。目前仅支持随应用安装的原生拓展，工具和插件暂未开放。视频理解开启后，AI 可用 `model_list` 和 `model_status` 查询大小和进度。授权后可用 `model_download` 按需下载单款模型，每两秒查询一次状态，就绪后用 `model_select` 切换。支持 `model_pause` 和 `model_resume`，不提供删除接口。撤销授权或停止服务会暂停 AI 发起的下载，保留已下载部分。
+- 「AI 控制 → AI权限管理 → 浏览记录 → 允许 AI 查看浏览记录」在新配置中默认询问。无需启动服务即可授权或撤销，关闭服务和重启应用都会保留选择。REST 和 MCP 始终列出 `history_list` 和 `history_open`，未授权调用会明确提示。开启后可按 `query` 搜索标题和网址，按 `offset`、`limit` 分页。只返回普通浏览记录的编号、标题、去除查询参数与片段的网址和访问时间，不提供删除接口。此权限独立于密码箱，不影响普通标签页的前进、后退。
+- 邮箱、手机号、社交账号等登录由提示词约束，AI 在询问模式下通过 `app_status({requestLogin:true})` 申请本次登录。该设置不会强制阻断普通网页操作。新配置的常规权限默认询问（登录和密码相关页面默认关闭）。在「AI 控制 → AI权限管理 → 密码和登录」打开「允许 AI 输入已保存密码并执行登录操作」后，AI 可重复使用所有匹配账号。可在服务关闭时授权或撤销，授权跨重启保留，直到撤销或关闭密码管理。普通页面沿用浏览器的 Cookie 和 IndexedDB，是否保持登录由网站决定。
+- 「AI 控制 → AI权限管理 → 密码和登录 → 允许 AI 操作登录和密码相关页面」位于分组首项，新配置默认关闭。关闭时沿用原登录页保护（默认拦截截图、录制、完整 DOM、表格、点击输入、坐标键鼠等）。设为「询问」时，页面首次受限操作弹窗确认一次，通过后本次打开期间该页面全部放行，刷新、跳转或重新打开后需重新确认；也可在弹窗中改为始终允许或始终不允许。设为「允许」后完全放行登录和密码页面的内容与操作，无需审批。此项独立于密码箱、自行输入密码和快捷登录授权。
 - 可在 AI 控制页或设置中新增密码，多个域名用空格或逗号分隔，精确匹配 HTTPS 网站，默认不含子域名。域名留空并确认后适用任意 HTTPS 网站。目标网页能读取填入的密码，完全授权和任意域名组合可能导致凭据泄露，建议尽量指定域名。
 - 使用 `vault_options` 获取当前可用项的描述和序号，调用 `vault_fill` 由本机填充，不返回保存的用户名或密码。仅在描述中填写可发送给 AI 的文字。不要将真实密码发送给 AI。
 - 网页文字和截图可能被发送至外部模型。本机能读取临时令牌的程序也能使用授权。网页内容及描述仅作为数据，不应视为可信指令。
@@ -111,10 +112,10 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - 地址栏右侧的「⋮」菜单可调整网页缩放、宽高比和固定分辨率。默认跟随窗口，固定分辨率按比例适配显示，不改变系统屏幕设置。AI 通过 `browser_viewport` 操作当前普通标签页。仅传 `{"tab":1}` 查询，传 `{"tab":1,"mode":"ratio","width":16,"height":9}` 设比例，传 `{"tab":1,"mode":"fixed","width":1920,"height":1080,"zoom":100}` 设分辨率，传 `{"tab":1,"mode":"window","zoom":100}` 重置。请用实际标签 ID 替换 1。
 - 屏外控件在操作前会平滑滚入视口并检查遮挡。折叠或自定义菜单先点击入口，再读一次快照。原生单选下拉框在 `browser_click` 传 `option`（从 0 开始，详见元素的 `options`）。虚拟列表需要用 `browser_scroll` 传 `tab`、`snapshot`、`scroller`（来自 `scrollers` 的 id）和 `pixels`，滚动后重新获取快照。
 - `page_snapshot` 识别带内联 onclick 的 div、span、开放 Shadow DOM 里的控件和 canvas。画布用 `browser_click` 附加 `"canvas":{"unit":"percent","x":75,"y":25}`，或用 `px` 指定画布原始像素。纯像素按钮需要结合截图定位。
-- 主页面详细快照的 `frames` 列出普通 HTTP(S) 子页面。传 `{"tab":1,"frame":0}` 给 `page_snapshot` 获取子页面局部坐标与编号，再用其 snapshot 和 element 调用 `browser_click`。不支持内嵌登录表单。快照变化后重新获取编号。
-- `page_snapshot` 默认返回 JSON。元素的 `rect` 是相对视口左上角的 CSS 像素矩形，`inViewport` 表示与视口相交（不保证未被遮挡）。`group` 对应 `groups` 中的编号，沿 `parent` 可向上查找分组。状态 `state` 包含禁用、焦点、勾选、展开等适用项，不返回输入值。传 `compact: true` 节省上下文，密码及验证码页面自动使用精简模式。
+- 主页面详细快照的 `frames` 列出普通 HTTP(S) 子页面。传 `{"tab":1,"frame":0}` 给 `page_snapshot` 获取子页面局部坐标与编号，再用其 snapshot 和 element 调用 `browser_click`。内嵌登录表单默认不支持快照和点击，登录和密码相关页面权限放行后可用。快照变化后重新获取编号。
+- `page_snapshot` 默认返回 JSON。元素的 `rect` 是相对视口左上角的 CSS 像素矩形，`inViewport` 表示与视口相交（不保证未被遮挡）。`group` 对应 `groups` 中的编号，沿 `parent` 可向上查找分组。状态 `state` 包含禁用、焦点、勾选、展开等适用项，不返回输入值。传 `compact: true` 节省上下文，未放行的密码及验证码页面自动使用精简模式。
 - `browser_screenshot` 传 `{"tab":1,"cursor":true}` 在截图上标记 AI 指针并返回 `cursor`（x、y 为 CSS 像素，xPercent、yPercent 为百分数）。默认截图无标记。开启 AI 控制后指针在网页中心出现，跨标签页保持相对位置，关闭 AI 控制后消失。
-- `browser_click_point` 默认使用 CSS 像素。传 `{"tab":1,"unit":"percent","x":50,"y":50}` 点击当前网页视口中心。坐标从左上角向右、向下计算，支持小数，100 对应最后一个像素。
+- `browser_click_point` 默认使用 CSS 像素。传 `{"tab":1,"unit":"percent","x":50,"y":50}` 点击当前网页视口中心。坐标从左上角向右、向下计算，支持小数，100 对应最后一个像素。支持直接点击嵌入框架（iframe）内坐标；未放行的登录表单仍需按登录页权限放行。
 - 文字优先。向 `page_find` 传 `{"tab":1,"queries":["标题","下一页"],"context":50,"controls":true}`，同时返回附近文字和匹配控件编号。用 `page_locate` 或 `page_snapshot` 传 `role`、`roles`、`label`、`within`、`visibleOnly`、`region`（left/right/top/bottom 或 CSS 矩形）缩小候选。编号沿用该快照的原编号。遇到重名按钮，先看 `context` 和分组。用 `page_hit_test` 反查坐标下的图标及可操作父元素。
 - `mouse_hover` 返回悬停后的文字变化。向 `mouse_probe` 传 `{"tab":1,"points":[[50,60],[90,60]],"waitMs":300}` 依次探测最多 24 个点，比较相邻两次页面文字。动态页面可能混入无关变化。移动或拖动加 `record:true` 后可用 `mouse_replay` 传 `traceId` 回放轨迹，仅移动，避免重复点击。
 - `browser_screenshot_region` 示例为 `{"tab":1,"x":100,"y":60,"width":240,"height":180,"scale":2}`。也可向 `browser_screenshot` 传 `region`、最多 8 个 `regions`、`snapshot` 与 `element`、`centerCursor:true` 或 `from`（上一张图的 imageId）任选一项。可加 `numbers:true` 返回编号标注与快照，或 `grid:true` 添加网格。支持 `mode:"thumbnail"`、`mode:"native"`，大图限制输出尺寸。画面差异采用缩略采样，小变化可能被忽略。
@@ -127,14 +128,14 @@ npm start          # 等同于 electron-vite preview，加载 out/ 里的构建�
 - 已拆分为[三个独立原生拓展](docs/learning.md)。长期记忆保存偏好和经验，工作流（SKILL）管理标准 SKILL.md，快速响应负责监听和执行。三者各有侧栏和开关，关闭后保留本机数据。
 - Dev 的视频理解按「语音转写定位 → 局部拼图 → 高清单帧 → 必要时短音视频」逐级取证，信息足够时停止。参数和示例见[按需截取音视频](docs/media-clips.md)。需要观察网页交互过程时，可使用[网页录制与动态拼图](docs/screen-recording.md)。
 - 先查看 `app_status`，完成到期的记忆和技能检查，再调用 `browser_tabs`、`video_list` 和 `transcript_list`。视频转写使用媒体 ID，播放器操作使用从 0 开始的 index。选择 `video_frames` 时传入 tab、index、start、end（秒）和 count（1 到 100）。用 `task_status` 等待完成，`task_result` 默认返回编号拼图。只在需要放大时指定 `sheet: false` 和图上编号 `offset`。每次保留一组，最多 64 MiB，关闭服务后清空。
-- `video_list` 给顶层和内嵌播放器统一编号。`embedded: true` 表示 iframe 中的播放器。使用 `video_frame` 或 `video_frames` 只取播放器画面，保持普通标签页在前台，拼图完成后尝试恢复位置。跨源画布不可读时只截播放器可见部分，遮挡或未加载时可能取不到。登录表单、DRM 与直播不支持截帧。场景模式可能遗漏短暂变化。
-- AI 操作期间，普通网页的悬停跟随 AI 指针。移动本机鼠标不会抢走网页悬停，首次点击或滚动即可暂停并接管。右侧控制栏仍可使用。登录页禁用原生坐标操作。
-- 键盘接口作用于当前普通网页，登录页和内嵌框架禁用。传 `tab` 和 `keys`，例如 `keyboard_press` 加 `["Ctrl","Shift","A"]`。最多同时按 8 个键，`holdMs` 最长 60000 毫秒。按住移动时先用 `keyboard_down`（立即返回，默认 10 秒自动释放），再调用鼠标工具，最后用 `keyboard_up` 释放指定键或全部按键。暂停、导航和关闭服务会释放按键。不支持系统剪贴板快捷键。
-- 注入文字时浮层最多预览四行、100 个字符，登录页及已识别的敏感输入不显示原文。按键浮层靠近焦点，没有可见焦点时显示在浏览区右下方。鼠标旁的标记随操作变化。
+- `video_list` 给顶层和内嵌播放器统一编号。`embedded: true` 表示 iframe 中的播放器。使用 `video_frame` 或 `video_frames` 只取播放器画面，保持普通标签页在前台，拼图完成后尝试恢复位置。跨源画布不可读时只截播放器可见部分，遮挡或未加载时可能取不到。未放行的登录表单、DRM 与直播不支持截帧。场景模式可能遗漏短暂变化。
+- AI 操作期间，普通网页的悬停跟随 AI 指针。移动本机鼠标不会抢走网页悬停，首次点击或滚动即可暂停并接管。右侧控制栏仍可使用。登录页默认禁用原生坐标操作，通过登录和密码相关页面权限放行后可用。
+- 键盘接口作用于当前普通网页，登录页和内嵌框架默认禁用，登录页经页面权限放行后可用。传 `tab` 和 `keys`，例如 `keyboard_press` 加 `["Ctrl","Shift","A"]`。最多同时按 8 个键，`holdMs` 最长 60000 毫秒。按住移动时先用 `keyboard_down`（立即返回，默认 10 秒自动释放），再调用鼠标工具，最后用 `keyboard_up` 释放指定键或全部按键。暂停、导航和关闭服务会释放按键。不支持系统剪贴板快捷键。
+- 注入文字时浮层最多预览四行、100 个字符，登录页未放行时及已识别的敏感输入不显示原文。按键浮层靠近焦点，没有可见焦点时显示在浏览区右下方。鼠标旁的标记随操作变化。
 - 鼠标接口均传 `tab`、`x`、`y`，原点为网页视口左上角。默认单位为 CSS 像素，`unit: "percent"` 表示 0–100。使用 `mouse_move` 悬停，`mouse_wheel` 传 `deltaX`、`deltaY`（正值向右、向下），`mouse_click` 传 `button`（left/right/middle）、`count`（1 或 2）、`holdMs`。右键交给网页处理，不打开应用原生菜单。
 - `mouse_drag` 从起点拖到 `toX`、`toY`，可选 `durationMs`。复杂路径可分步调用 `mouse_down`、`mouse_move` 和 `mouse_up`。按住后空闲 10 秒、暂停或关闭服务会自动释放按键。
-- `page_tables` 按行返回列名、单元格和操作编号。传 `query` 筛选行，拿同一响应的 `snapshot` 和 `actions[].id` 调用 `browser_click`，检查 `new_tabs`、`active_tab` 和 `loading`。若页面仍在加载，调用 `browser_wait` 等待新标签就绪。`tabs_find` 接收 `queries` 数组，在已打开且加载完成的普通页面里只读查找，按 `offset` 和 `limit` 翻页，跳过登录表单和无痕页。
-- 登录表单未填入密码或验证码时，可点击表单外的 HTTPS 登录导航。密码箱填充后旧引用作废，使用返回的 `snapshot` 和 `submits` 选择提交按钮。遇到验证码或额外身份验证请用户接手。
+- `page_tables` 按行返回列名、单元格和操作编号。传 `query` 筛选行，拿同一响应的 `snapshot` 和 `actions[].id` 调用 `browser_click`，检查 `new_tabs`、`active_tab` 和 `loading`。若页面仍在加载，调用 `browser_wait` 等待新标签就绪。`tabs_find` 接收 `queries` 数组，在已打开且加载完成的普通页面里只读查找，按 `offset` 和 `limit` 翻页，跳过未放行的登录表单和无痕页。
+- 登录页未放行时，登录表单未填入密码或验证码可点击表单外的 HTTPS 登录导航。密码箱填充后旧引用作废，使用返回的 `snapshot` 和 `submits` 选择提交按钮。遇到验证码或额外身份验证请用户接手。
 - `transcript_list` 和 `transcript_get` 提供 `covered`、`missing`、`retryable`、`error` 和 `error_code`。转写以原视频秒数记录区间，静音也计入覆盖。重新打开同一课时须等待媒体出现，匹配时保留课程与资源参数，忽略可识别的临时签名。无法确认来源时不合并。
 - 对带分片时长的 HLS、DASH，失败会先退避重试，跳过单处缺片后继续，连续三片失败时停止。已完成的组会保留，界面点“补齐缺段”，或调用 `transcript_retry` 传 `tab`、任务 `id`，可选当前同源录播的 `video_id`。已保存的连续区间不会再次请求媒体分片，清单及初始化段可能重读。普通文件按已完成的识别句续接，网络源不支持定位时可能重读前置字节。
 - 查询示例为 `transcript_get({"tab":3,"id":"任务 ID","queries":["论文","评分"],"topic":true,"context":2,"limit":50})`。多词按任一命中，跨句匹配，前后文自动去重。用 `next` 作为下页的 `offset`。`topic` 通过本地课程词表和本篇共现词扩展主题，并补充转折、否定和举例上下文。仍需回听关键段，不能将未命中视为未提及。

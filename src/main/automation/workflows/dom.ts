@@ -1,5 +1,5 @@
 // Serialized in the same isolated world as pageCommand. No main-world hooks.
-export function domWatch(run: string, op: string, args: any) {
+export function domWatch(run: string, op: string, args: any, loginAccess = false, loginGate = false) {
   const scope = globalThis as any
   const state = scope.cnmLearning
   if (op === 'dispose') {
@@ -16,7 +16,10 @@ export function domWatch(run: string, op: string, args: any) {
     for (const root of roots) for (const el of root.querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot)
   const unsafe = () =>
     scope.vaultProtected || roots.some((r) => r.querySelector('input[type=password],[autocomplete=one-time-code]'))
-  if (unsafe()) throw Error('登录页已保护')
+  if (!loginAccess && unsafe()) {
+    if (loginGate) throw Error('LOGIN_PAGE_APPROVAL_REQUIRED')
+    throw Error('登录页已保护')
+  }
   const find = (s: string) => roots.map((root) => root.querySelector(s)).find(Boolean)
   if (op === 'locate') return args.map((w: any) => ({ id: w.id, found: !!find(w.target.selector) }))
   if (op === 'rect') {
@@ -69,6 +72,7 @@ export function domWatch(run: string, op: string, args: any) {
     },
   })
   const protect = new MutationObserver((records) => {
+    if (loginAccess) return
     if (
       unsafe() ||
       records.some((r) =>

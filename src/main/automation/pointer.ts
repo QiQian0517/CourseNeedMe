@@ -1,4 +1,5 @@
 import { BrowserWindow, type Rectangle } from 'electron'
+import { pickMouseCurve, type MouseCurve } from './mouseCurve'
 
 // A separate click-through surface keeps the indicator out of page captures and the page DOM.
 const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -137,7 +138,8 @@ function installTrail(seconds: number) {
   schedule()
 }
 
-function paint(x: number, y: number, width: number, height: number, typing: boolean, replay: boolean, toolbar: boolean) {
+function paint(x: number, y: number, width: number, height: number, typing: boolean, replay: boolean, toolbar: boolean,
+  curve?: { distance: number; duration: number; points: number[][] } | null) {
   const pointer = document.getElementById('pointer')!
   const box = document.getElementById('box')!
   const ring = document.getElementById('ring')!
@@ -155,7 +157,9 @@ function paint(x: number, y: number, width: number, height: number, typing: bool
     hint.classList.add('typing')
   }
   const at = (a: number, b: number) => 'translate(' + a + 'px,' + b + 'px)'
-  const from = pointer.style.transform || at(Math.max(0, x - 65), Math.max(0, y - 36))
+  const fallbackX = Math.max(0, x - 65), fallbackY = Math.max(0, y - 36)
+  const current = pointer.style.transform ? pointer.getBoundingClientRect() : { left: fallbackX, top: fallbackY }
+  const from = pointer.style.transform || at(fallbackX, fallbackY)
   pointer.style.transform = at(x, y)
   const arrow = pointer.querySelector('svg')!
   arrow.style.transformOrigin = '0 0'
@@ -164,10 +168,26 @@ function paint(x: number, y: number, width: number, height: number, typing: bool
   badge.style.left = Math.max(4 - x, Math.min(innerWidth - x - badge.offsetWidth - 4,
     x + badge.offsetWidth + 20 > innerWidth ? -badge.offsetWidth - 6 : 16)) + 'px'
   badge.style.top = y > innerHeight - 40 ? '-36px' : '18px'
-  if (!replay || toolbar) pointer.animate([{ transform: from }, { transform: pointer.style.transform }], { duration: 190, easing: 'ease-out' })
+  let animated = 0
+  const canAnimate = !replay || toolbar
+  const dx = x - current.left, dy = y - current.top
+  const distance = Math.hypot(dx, dy)
+  if (canAnimate && curve && distance > 0) {
+    const duration = curve.duration * distance / curve.distance
+    const frames = curve.points.map(([t, nx, ny]) => ({
+      offset: Math.min(1, Math.max(0, t / curve.duration)),
+      transform: at(current.left + nx * dx - ny * dy, current.top + nx * dy + ny * dx)
+    }))
+    pointer.animate(frames, { duration, easing: 'linear' })
+    animated = duration
+  } else if (canAnimate) {
+    pointer.animate([{ transform: from }, { transform: pointer.style.transform }], { duration: 190, easing: 'ease-out' })
+    animated = 190
+  }
   document.body.style.opacity = '1'
   if ((!typing || toolbar) && !replay) ring.animate([{ transform: 'scale(.3)', opacity: 1 }, { transform: 'scale(1.6)', opacity: 0 }],
     { duration: 480, delay: 190, easing: 'ease-out' })
+  return animated
 }
 
 // Runs in an isolated world in the trusted application shell, never in the captured site.
@@ -209,6 +229,7 @@ export class AiPointer {
   private layer?: BrowserWindow
   private ready?: Promise<void>
   private workspace?: { width: number; height: number }
+  curves: () => readonly MouseCurve[] = () => []
 
   // Use the native overlay bounds to clip every effect, including menus and shadows.
   setWorkspace(parent: BrowserWindow, slot: Rectangle) {
@@ -604,7 +625,9 @@ export class AiPointer {
     const values = [rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width, rect.height].map(n => n * scale)
     values[0] += bounds.x
     values[1] += bounds.y
-    await win.webContents.executeJavaScript('(' + paint.toString() + ')(...' + JSON.stringify([...values, typing, replay || tracking, toolbar]) + ')')
-    if (!tracking) await new Promise(resolve => setTimeout(resolve, 190))
+    const pool = (!replay || toolbar) && !tracking ? this.curves() : []
+    const curve = pool.length ? pickMouseCurve(pool) ?? null : null
+    const animated = await win.webContents.executeJavaScript('(' + paint.toString() + ')(...' + JSON.stringify([...values, typing, replay || tracking, toolbar, curve]) + ')')
+    if (!tracking) await new Promise(resolve => setTimeout(resolve, typeof animated === 'number' && animated > 0 ? animated : 190))
   }
 }

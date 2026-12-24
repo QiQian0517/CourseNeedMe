@@ -333,7 +333,7 @@ async function importFile() {
             <small
               >{{ r.kind === 'memory' ? '记忆' : '技能' }} · {{ r.category }} · v{{ r.revision }}
               {{ ({ trash: '回收站', archived: '归档', draft: '草稿' } as Item)[r.status] }}
-              {{ r.stale ? '待复核' : '' }}</small
+              {{ r.stale ? '待复核' : '' }}{{ r.pack ? ' · 插件包 ' + (r.packName || r.pack) : '' }}</small
             >
             <button class="title" @click="open(r)">{{ r.title }}</button>
             <p v-if="r.when || r.summary !== r.title">{{ r.when || r.summary }}</p>

@@ -65,7 +65,8 @@ export async function registerIpc(deps: IpcDeps): Promise<Automation> {
 
   const passwords = new Passwords(browser, settings, deps.broadcastSettings)
   const ai = new Automation(deps, passwords)
-  const plugins = new Plugins(deps,ai.native)
+  const plugins = new Plugins(deps,ai.native,() => ai.pluginsChanged())
+  ai.usePlugins(() => plugins.activePermissionGroups(), () => plugins.activePrompts(), (key) => plugins.autoApprovePermission(key), (key, value) => plugins.setAutoApprovePermission(key, value), () => plugins.learningPacks())
   await plugins.start()
   app.on('before-quit', () => ai.stop())
   ipcMain.handle('course:video-active', () => settings.enabled('video'))
@@ -80,6 +81,16 @@ export async function registerIpc(deps: IpcDeps): Promise<Automation> {
     'plugins.install': (_,kind,value,choice) => plugins.install(kind,value,choice),
     'plugins.remove': (_,id,revision) => plugins.remove(id,revision),
     'plugins.toggle': (_,id,value,revision) => plugins.toggle(id,value,revision),
+    'plugins.feature': async (_,id,feature,value,revision) => {
+      const state=await plugins.feature(id,feature,value,revision)
+      if(feature==='autoApprove')ai.pluginFeatureChanged()
+      return state
+    },
+    'plugins.resetLearning': async (_,id,kind,revision) => {
+      if(kind!=='memory'&&kind!=='skill')throw Error('无效的内置资料类型')
+      const pack=await plugins.learningPack(id,revision)
+      return ai.resetPluginLearning(pack,kind)
+    },
     'classic.open': () => browser.classic.open(),
     'classic.site': (_, origin, allow) => {
       const tab = browser.activeTab

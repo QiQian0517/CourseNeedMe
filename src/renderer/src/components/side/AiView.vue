@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import PermissionRow from './PermissionRow.vue'
-import { bulkKeys, permissions, permissionKeys, groupKeys, type Permission, type Mode } from '@shared/permissions'
+import { bulkKeys, permissions, permissionKeys, groupKeys, type Mode } from '@shared/permissions'
+import type { InstalledPlugin, PluginState } from '@shared/plugins'
 import PasswordVault from './PasswordVault.vue'
 import AiMark from '../AiMark.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import type { AiAction } from '@shared/types'
 import { store, toast, errorMessage } from '../../store'
 import SideHeader from './SideHeader.vue'
@@ -12,13 +13,56 @@ const ai = computed(() => store.ai!)
 const tab = computed(() => store.tabs.tabs.find((t) => t.id === store.tabs.activeTabId))
 const busy = ref(false)
 const copied = ref('')
+const pluginState = ref<PluginState>({ items: [], errors: [], libraries: [] })
+const syncPlugins = (value: PluginState) => { pluginState.value = value }
+onUnmounted(window.api.on('plugins', syncPlugins))
+void window.api.invoke('plugins.state').then(syncPlugins).catch(() => {})
 watch(() => ai.value.url, () => { copied.value = '' })
-async function selectMode(key:Permission|'all',mode:Mode){
+function autoApprovePlugin(groupId: string, key: string): InstalledPlugin | undefined {
+  const item = pluginState.value.items.find((p) => p.id === groupId)
+  return item?.enabled && item.automation?.autoApprove === key ? item : undefined
+}
+function pluginPermissionMode(groupId: string, key: string): Mode {
+  const mode = ai.value.permissions[key] ?? 'off'
+  return mode === 'ask' && autoApprovePlugin(groupId, key)?.features.autoApprove ? 'allow' : mode
+}
+const permissionCount = computed(() => {
+  const modes: Mode[] = bulkKeys.map((key) => ai.value.permissions[key] ?? 'off')
+  for (const group of ai.value.pluginPermissions) {
+    for (const permission of group.permissions)
+      modes.push(pluginPermissionMode(group.id, permission.key))
+  }
+  return { allowed: modes.filter((mode) => mode === 'allow').length, total: modes.length }
+})
+async function selectMode(key:string,mode:Mode){
   if (busy.value)return
   busy.value=true
   try { store.ai=await window.api.invoke('ai.permission',key,mode) }
   catch(e){toast('error',errorMessage(e))}
   finally{busy.value=false}
+}
+async function selectPluginPermission(groupId: string, key: string, mode: Mode) {
+  const item = autoApprovePlugin(groupId, key)
+  if (!item) return selectMode(key, mode)
+  if (busy.value) return
+  busy.value = true
+  try {
+    if (mode === 'allow') {
+      if ((ai.value.permissions[key] ?? 'off') !== 'ask')
+        store.ai = await window.api.invoke('ai.permission', key, 'ask')
+      if (!item.features.autoApprove)
+        syncPlugins(await window.api.invoke('plugins.feature', item.id, 'autoApprove', true, item.revision))
+    } else {
+      if (item.features.autoApprove)
+        syncPlugins(await window.api.invoke('plugins.feature', item.id, 'autoApprove', false, item.revision))
+      if (mode === 'off' || (ai.value.permissions[key] ?? 'off') !== 'ask')
+        store.ai = await window.api.invoke('ai.permission', key, mode)
+    }
+  } catch (e) {
+    toast('error', errorMessage(e))
+  } finally {
+    busy.value = false
+  }
 }
 async function change(action: AiAction, id = tab.value?.id, value?: number) {
   if (busy.value) return
@@ -108,15 +152,15 @@ async function copy(value: string, label: string) {
       </section>
       <section class="permissions" aria-labelledby="permissions-title">
         <div class="line">
-          <h3 id="permissions-title" class="grow">权限管理</h3>
-          <span class="permission-count">已授权 {{ bulkKeys.filter(k=>ai.permissions[k]==='allow').length }} / {{ bulkKeys.length }}</span>
+          <h3 id="permissions-title" class="grow">AI权限管理</h3>
+          <span class="permission-count">已授权 {{ permissionCount.allowed }} / {{ permissionCount.total }}</span>
         </div>
         <PermissionRow name="all" :mode="ai.bulkMode" :busy="busy" @select="selectMode('all',$event)" />
         <section v-for="key in groupKeys" :key="key" class="permission-group" :aria-label="permissions[key].group">
           <h4><i class="fa-solid" :class="'fa-'+permissions[key].icon" aria-hidden="true"></i>{{ permissions[key].group }}</h4>
           <PermissionRow v-for="item in permissionKeys.filter(k=>permissions[k].group===permissions[key].group)"
             :key="item" :name="item" :mode="ai.permissions[item]" :busy="busy" @select="selectMode(item,$event)" />
-          <PasswordVault v-if="key==='vault'" />
+          <PasswordVault v-if="permissions[key].group==='密码和登录'" />
           <template v-if="key==='extensions'">
             <div v-for="model in store.transcribe.models.filter(m => m.aiDownload)" :key="model.id">
               {{ model.label }}
@@ -124,9 +168,17 @@ async function copy(value: string, label: string) {
             </div>
           </template>
         </section>
+        <section v-for="group in ai.pluginPermissions" :key="group.id" class="permission-group plugin-permissions"
+          :aria-label="group.name" :data-plugin-permissions="group.id">
+          <h4><i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i>{{ group.name }}</h4>
+          <PermissionRow v-for="permission in group.permissions" :key="permission.key" :name="permission.key"
+            :info="permission" :allow-auto-approve="!!autoApprovePlugin(group.id, permission.key)"
+            :mode="pluginPermissionMode(group.id, permission.key)" :busy="busy"
+            @select="selectPluginPermission(group.id, permission.key, $event)" />
+        </section>
         <details class="system-limits">
           <summary>系统限制与未开放功能</summary>
-          <p>全部允许仅覆盖上方列出的权限。系统身份验证、安全提示和设备选择仍需本人操作。网站屏幕共享、后台提取、安装网页应用、支付处理和受保护媒体许可暂未开放。</p>
+          <p>全部权限总开关作用于上方所有内置权限和插件权限。系统身份验证、安全提示和设备选择仍需本人操作。网站屏幕共享、后台提取、安装网页应用、支付处理和受保护媒体许可暂未开放。</p>
         </details>
       </section>
       <details v-if="ai.url && ai.stats">

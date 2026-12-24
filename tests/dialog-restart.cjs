@@ -17,13 +17,19 @@ if (!process.versions.electron) {
         await ui('ai.permission','uploads','off')
         const start=ui('ai.permission','all','allow')
         await require('./answer-approval.cjs')()
-        assert((await start).allAllowed)
+        const allowed=await start
+        assert(allowed.allAllowed && Object.values(allowed.permissions).every(m=>m==='allow'))
       }else{
         assert((await ui('ai.state')).allAllowed)
-        const previous=await ui('ai.permission','all','off')
-        assert.equal(previous.permissions.history,'ask')
-        assert.equal(previous.permissions.uploads,'off')
+        const off=await ui('ai.permission','all','off')
+        assert.equal(off.allAllowed,false)
+        assert.equal(off.bulkMode,'off')
+        assert(Object.values(off.permissions).every(m=>m==='off'))
       }
+    }else if(mode==='revoke'){
+      const state=await raw('app_status')
+      assert.equal(state.bulkMode,'off')
+      assert(Object.values(state.permissions).every(m=>m==='off'))
     }
   })
 }

@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import { interceptFiles } from './dialogFiles'
 import { DialogLayer, type Question } from './dialogLayer'
 import { AiPointer } from './automation/pointer'
+import type { MouseCurve } from './automation/mouseCurve'
 import { webAddress } from '../shared/address'
 import {
   app,
@@ -214,11 +215,14 @@ export class Browser {
     this.classic = new Classic(session)
     const settings = deps.settings.get()
     this.aiPointer.setTrail(settings.developerMode ? settings.pointerTrail : 0)
+    this.aiPointer.curves = () => this.mouseCurves()
   }
 
   get window(): BrowserWindow | null {
     return this.win
   }
+
+  mouseCurves: () => readonly MouseCurve[] = () => []
 
   ordinaryTab(id: number) {
     const tab = this.tabs.get(id)

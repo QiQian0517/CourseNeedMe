@@ -11,7 +11,6 @@ watch(()=>store.view,view=>{
 const ITEMS = computed<{ id: SidebarView; icon: string; label: string }[]>(() => [
   { id: 'ai', icon: '', label: 'AI 控制' },
   { id: 'extensions', icon: 'fa-puzzle-piece', label: '拓展' },
-  ...(store.settings?.developerMode ? [{ id: 'developer' as const, icon: 'fa-code', label: '开发者选项' }] : []),
   ...activePanels.value.filter(p=>p.owner!=='video'||p.id==='videos').map(p=>p.owner==='video'
     ? {id:videoPage.value,icon:p.icon,label:'视频理解'} : p)
 ])
@@ -24,8 +23,9 @@ const expanded=ref(false)
 let resize:ResizeObserver
 let temporary=false
 const visibleCount=computed(()=>{
-  // Two fixed top actions, two fixed bottom actions and a divider with margins.
-  const slots=Math.max(1,Math.floor((height.value-11)/46)-4)
+  // Reserve room for the more button, fixed bottom actions and the divider.
+  const reserved=4+(store.settings?.developerMode?1:0)
+  const slots=Math.max(1,Math.floor((height.value-11)/46)-reserved)
   return ITEMS.value.length-2<=slots?ITEMS.value.length:2+slots-1
 })
 const shown=computed(()=>ITEMS.value.slice(0,visibleCount.value))
@@ -112,6 +112,10 @@ function badgeOf(id: SidebarView): string | null {
     </div>
     <span class="spacer"></span>
 
+    <button v-if="store.settings?.developerMode" class="entry" title="开发者选项" aria-label="开发者选项"
+      :class="{ active: store.sidebarOpen && store.view === 'developer' }" @click="setView('developer')">
+      <i class="fa-solid fa-code"></i>
+    </button>
     <button class="entry" title="设置" aria-label="设置"
       :class="{ active: store.sidebarOpen && store.view === 'settings' }" @click="setView('settings')">
       <i class="fa-solid fa-gear"></i>

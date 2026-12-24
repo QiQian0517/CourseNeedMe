@@ -34,13 +34,10 @@ function changeTrail(event: Event) {
             :checked="store.settings?.autoApproveAsk"
             @change="updateSettings({ autoApproveAsk: ($event.target as HTMLInputElement).checked })" />
         </label>
-        <p class="tip">每当 AI 触发权限询问时，自动同意一次。仅本次请求有效，不会更改权限管理中的「询问 / 允许」设置；关闭开发者选项后不生效。</p>
+        <p class="tip">每当 AI 触发权限询问时，自动同意一次。仅本次请求有效，不会更改 AI权限管理中的「询问 / 允许」设置；关闭开发者选项后不生效。</p>
       </section>
     </div>
   </section>
 </template>
 
 <style scoped src="./settings.css"></style>
-<style scoped>
-.curve-setting { margin-top: 14px; }
-</style>

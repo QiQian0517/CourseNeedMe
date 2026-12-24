@@ -5,7 +5,9 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     (
       el.getAttribute('aria-label') ||
       el.title ||
-      (el instanceof HTMLInputElement ? el.placeholder || el.name : el.innerText) ||
+      (el instanceof HTMLInputElement
+        ? el.placeholder || (['button', 'submit', 'reset'].includes(el.type) ? el.value : '') || el.name
+        : el.innerText) ||
       ''
     )
       .trim()
@@ -72,14 +74,38 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       for (const host of root.querySelectorAll('*')) if (host.shadowRoot) roots.push(host.shadowRoot)
     }
   }
+  const pointerControls = new WeakSet<HTMLElement>()
   const controls = () => {
     const result: HTMLElement[] = []
+    const seen = new Set<HTMLElement>()
     for (const root of roots) {
       for (const el of root.querySelectorAll<HTMLElement>(
-        'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[contenteditable=true],video,div[onclick],span[onclick],canvas,summary,[role=option],[role=menuitem],[role=combobox],[role=tab],[aria-expanded]'
+        'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[contenteditable=true],video,div[onclick],span[onclick],canvas,summary,[role=option],[role=menuitem],[role=combobox],[role=tab],[aria-expanded],[tabindex]:not([tabindex="-1"])'
       )) {
-        if (visible(el)) result.push(el)
+        if (visible(el) && !seen.has(el)) {
+          seen.add(el)
+          result.push(el)
+        }
         if (result.length >= 500) return result
+      }
+    }
+    if (name === 'page_snapshot') {
+      for (const root of roots) {
+        for (const el of root.querySelectorAll<HTMLElement>('div,span,li')) {
+          if (result.length >= 500) break
+          if (seen.has(el) || !visible(el) ||
+              el.closest('a,button,input,textarea,select,label,summary,[contenteditable=true],[role=button],[role=link],[onclick],[aria-expanded]'))
+            continue
+          if (getComputedStyle(el).cursor !== 'pointer') continue
+          const label = (el.innerText || '').trim()
+          if (!label || label.length > 120) continue
+          if (result.some(other => other !== el && other.contains(el))) continue
+          if (Array.from(el.children).some(child => child instanceof HTMLElement && visible(child) &&
+              child.innerText.trim() === label && getComputedStyle(child).cursor === 'pointer')) continue
+          seen.add(el)
+          pointerControls.add(el)
+          result.push(el)
+        }
       }
     }
     return result
@@ -91,6 +117,14 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     } catch {
       return ''
     }
+  }
+  // Anchors whose href is only a JS handler, fragment, or empty are page buttons, not navigations.
+  const supportedAnchor = (el: HTMLAnchorElement) => {
+    if (el.hasAttribute('download')) return false
+    const raw = el.getAttribute('href')
+    if (raw === null) return true
+    const href = raw.trim().toLowerCase()
+    return !href || href.startsWith('#') || href.startsWith('javascript:') || !!clean(el.href)
   }
   const state = globalThis as any
   const secretPage = () =>
@@ -105,12 +139,23 @@ export async function pageCommand(origin: string, name: string, a: Record<string
   ) {
     state.vaultProtected = false
   }
-  if (state.vaultProtected && !['page_snapshot', 'browser_click', 'vault_ready'].includes(name))
-    throw Error('登录表单已保护')
-  if (window !== window.top && ['page_snapshot', 'browser_click'].includes(name) && secretPage())
+  const loginAccess = a.loginAccess === true
+  if (state.vaultProtected && !loginAccess) {
+    if (a.loginGate) throw Error('LOGIN_PAGE_APPROVAL_REQUIRED')
+    if (!['page_snapshot', 'browser_click', 'vault_ready'].includes(name))
+      throw Error('登录表单已保护')
+  }
+  const secret = secretPage()
+  const locked = () => {
+    if (!secret || loginAccess) return false
+    if (a.loginGate) throw Error('LOGIN_PAGE_APPROVAL_REQUIRED')
+    return true
+  }
+  const vaultLocked = !loginAccess && !!state.vaultProtected
+  if (window !== window.top && ['page_snapshot', 'browser_click'].includes(name) && locked())
     throw Error('不支持内嵌登录表单')
   if (name === 'link_preview') {
-    if (secretPage()) return null
+    if (locked()) return null
     // page_links omits query and fragment. A shortened URL is usable only
     // when all matching links agree. Never substitute the page's destination.
     const exact: HTMLAnchorElement[] = [], shortened: HTMLAnchorElement[] = []
@@ -155,12 +200,12 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     if (!link) return null
     const href = link.href
     await reveal(link)
-    return eligible(link) && link.href === href && !secretPage() ? point(link) : null
+    return eligible(link) && link.href === href && !locked() ? point(link) : null
   }
   if (name === 'keyboard_target') {
     let el = document.activeElement
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement
-    if (secretPage() || el?.closest('iframe,object,embed,input[type=file],[autocomplete*=cc-]'))
+    if (locked() || el?.closest('iframe,object,embed,input[type=file],[autocomplete*=cc-]'))
       throw Error('此页面不允许键盘操作')
     if (!(el instanceof HTMLElement) || el === document.body || el === document.documentElement) return null
     const r = clipped(el)
@@ -176,7 +221,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     return el
   }
   if(name==='spatial_surface'){
-    if(secretPage())throw Error('登录页面已保护')
+    if(locked())throw Error('登录页面已保护')
     const ids:WeakMap<Element,string>=state.surfaceIds??=new WeakMap()
     const surfaces=roots.flatMap(root=>Array.from(root.querySelectorAll<HTMLElement>('canvas,svg')))
     const describe=(el:HTMLElement,index:number)=>{
@@ -206,14 +251,14 @@ export async function pageCommand(origin: string, name: string, a: Record<string
   }
   if (name === 'classic_hit') {
     const host = document.elementFromPoint(a.x, a.y)
-    if (secretPage() || !host?.matches('ruffle-embed,ruffle-object,ruffle-player') ||
+    if (locked() || !host?.matches('ruffle-embed,ruffle-object,ruffle-player') ||
         host.closest('form,a,label,[contenteditable]')) return false
     const target = hitTarget(a.x, a.y)
     return !!target && !target.closest('input,textarea,select,form,a,label,[contenteditable]')
   }
-  if (name === 'safe_view') return !secretPage()
+  if (name === 'safe_view') return !locked()
   if (name === 'tabs_find') {
-    if (secretPage()) return null
+    if (locked()) return null
     const value = document.body.innerText.slice(0, 500000)
     const lower = value.toLowerCase()
     return a.queries.flatMap((q: string) => {
@@ -222,7 +267,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     })
   }
   if (name === 'frame_rect') {
-    if (secretPage()) throw Error('登录页禁止截屏')
+    if (locked()) throw Error('登录页禁止截屏')
     const item = roots.flatMap(root => [...root.querySelectorAll('iframe,frame')]).find(
       (el) => (el as HTMLIFrameElement).contentWindow === window.frames[a.child]
     ) as HTMLIFrameElement | undefined
@@ -284,9 +329,9 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     protected: !!m.mediaKeys
   })
   if (name === 'video_list')
-    return secretPage() ? [] : videos.map(description).filter((p) => visible(videos[p.index]))
+    return locked() ? [] : videos.map(description).filter((p) => visible(videos[p.index]))
   if (name === 'inspect' || name === 'stamp') {
-    if (secretPage()) throw Error('登录页已保护')
+    if (locked()) throw Error('登录页已保护')
     const stamp = {width:innerWidth,height:innerHeight,x:scrollX,y:scrollY,dpr:devicePixelRatio,doc:performance.timeOrigin}
     if (name === 'stamp') return stamp
     const nodes = a.textOnly ? [] : controls()
@@ -318,12 +363,13 @@ export async function pageCommand(origin: string, name: string, a: Record<string
   }
 
   if (name === 'page_snapshot' || name === 'page_tables' || name === 'page_hit_test') {
+    const privatePage = locked()
     const nodes = controls().filter(
-      (el) => !state.vaultProtected || el.matches('button[type=submit],form button:not([type]),input[type=submit]')
+      (el) => !(vaultLocked || a.submitsOnly) || el.matches('button[type=submit],form button:not([type]),input[type=submit]')
     )
     if (!a.inspectOnly) state.courses = nodes
     if (!a.inspectOnly) state.scrollers = []
-    if (name === 'page_snapshot' && !a.inspectOnly && !a.compact && !secretPage()) {
+    if (name === 'page_snapshot' && !a.inspectOnly && !a.compact && !privatePage) {
       for (const root of roots) {
         for (const el of root.querySelectorAll<HTMLElement>('div,ul,ol,main,section,aside,nav,[role=listbox],[role=grid]')) {
           if (el.clientHeight && el.scrollHeight > el.clientHeight + 1 &&
@@ -335,7 +381,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     }
     if (!a.inspectOnly) state.snapshot = crypto.getRandomValues(new Uint32Array(2)).join('-')
     if (name === 'page_tables') {
-      if (secretPage()) throw Error('登录表单已保护')
+      if (privatePage) throw Error('登录表单已保护')
       const rows = [...document.querySelectorAll('table')].flatMap((table, tableIndex) => {
         const headers = [...table.rows].find((r) => r.querySelector('th') && !r.querySelector('td'))
         const columns = headers ? [...headers.cells].slice(0, 20).map((c) => text(c)) : []
@@ -354,7 +400,6 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       return { snapshot: state.snapshot, total: rows.length, rows: rows.slice(a.offset, a.offset + a.limit) }
     }
     // Share ancestor descriptions across controls. Never expand login form context.
-    const privatePage = secretPage()
     if (name==='page_hit_test') {
       if (privatePage) throw Error('登录页已保护')
       const axis=(v:number,max:number)=>a.unit==='percent'?Math.min(max-1,Math.floor(v*max/100)):v
@@ -370,10 +415,11 @@ export async function pageCommand(origin: string, name: string, a: Record<string
         index=nodes.indexOf(parent as HTMLElement)
       }
       const control=nodes[index]
+      const embedded=!!node.closest('iframe,frame,embed,object')
       return {snapshot:state.snapshot,x,y,target:{tag:node.localName,role:node.getAttribute('role')},
         clickableAncestor:control ? {element:index,tag:control.localName,label:text(control),
           disabled:control.matches(':disabled,[aria-disabled=true]')} : null,
-        recommendedAction:control?'browser_click':null}
+        recommendedAction:control?'browser_click':embedded?'browser_click_point':null}
     }
     const detailed = !a.compact && !privatePage
     const groups: { id: number; parent: number | null; role: string; label?: string }[] = []
@@ -435,8 +481,8 @@ export async function pageCommand(origin: string, name: string, a: Record<string
         width: Math.round(r.width), height: Math.round(r.height) }, inViewport, state: flags }
     }
     const elements = nodes.map((el,id)=>{
-      const role = el.getAttribute('role') || (el.matches('div[onclick],span[onclick]') ? 'button' : el.tagName.toLowerCase())
-      const label = state.vaultProtected ? '提交' : text(el)
+      const role = el.getAttribute('role') || (pointerControls.has(el) || el.matches('div[onclick],span[onclick]') ? 'button' : el.tagName.toLowerCase())
+      const label = vaultLocked ? '提交' : text(el)
       const matches=(source:string,q:string)=>source.toLowerCase().includes(q.toLowerCase())
       if ((a.role && role!==a.role) || (a.roles && !a.roles.includes(role)) || (a.label && !matches(label,a.label))) return null
       if (a.within) {
@@ -463,8 +509,8 @@ export async function pageCommand(origin: string, name: string, a: Record<string
         id, label: el.getAttribute('aria-label')?.slice(0, 80) || el.innerText.trim().slice(0, 45),
         top: el.scrollTop, height: el.clientHeight, total: el.scrollHeight
       })) } : {}),
-      title: state.vaultProtected ? '登录' : document.title,
-      page: state.vaultProtected ? origin : clean(location.href),
+      title: vaultLocked ? '登录' : document.title,
+      page: vaultLocked ? origin : clean(location.href),
       snapshot: state.snapshot,
       elements
     }
@@ -507,7 +553,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
   if (name === 'browser_scroll') {
     if (a.scroller !== undefined) {
       const panel = a.snapshot === state.snapshot ? state.scrollers?.[a.scroller] as HTMLElement : undefined
-      if (!panel?.isConnected || secretPage()) throw Error('请重新获取滚动区快照')
+      if (!panel?.isConnected || locked()) throw Error('请重新获取滚动区快照')
       await reveal(panel)
       panel.scrollBy({ top: a.pixels, behavior: 'smooth' })
       await settle(panel)
@@ -517,7 +563,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     await settle(document.documentElement)
     return { y: scrollY }
   }
-  if (name === 'browser_screenshot') return !secretPage() && { width: innerWidth, height: innerHeight }
+  if (name === 'browser_screenshot') return !locked() && { width: innerWidth, height: innerHeight }
   if (name === 'browser_click_point') {
     const coordinate = (value: number, size: number) => {
       if (a.unit !== 'percent') return value
@@ -529,18 +575,21 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     const raw = hitTarget(x,y)
     const graphic = a.mouse && raw instanceof SVGElement && !raw.closest('a,foreignObject,form,label')
     const node = raw instanceof SVGElement && !graphic ? raw.closest<HTMLElement>('button,[role=button],a,div[onclick],span[onclick]') : raw
+    const embedded = node instanceof HTMLElement && node.matches('iframe,frame,embed,object')
     if (
       !(node instanceof HTMLElement || (graphic && node instanceof SVGElement)) ||
-      secretPage() ||
+      locked() ||
       (a.mouse && node.shadowRoot) ||
-      (!(node instanceof HTMLInputElement && (origin==='null' || (node.type==='file' && a.internalFilePicker))) && !(a.mouse && !a.coordinateClick && node instanceof HTMLInputElement && node.type === 'range') &&
-        node.closest('iframe,embed,object,form,input,textarea,select,label,a[download]'))
+      (!embedded && !(node instanceof HTMLInputElement && (origin==='null' || (node.type==='file' && a.internalFilePicker))) && !(a.mouse && !a.coordinateClick && node instanceof HTMLInputElement && node.type === 'range') &&
+        (loginAccess
+          ? node.closest('a[download]')
+          : node.closest('form,input,textarea,select,label,a[download]')))
     )
       throw Error('此处不允许坐标点击')
-    const link = node.closest('a')
-    if (link && !clean(link.href)) throw Error('不支持此链接')
+    const link = embedded ? null : node.closest('a')
+    if (link && !supportedAnchor(link)) throw Error('不支持此链接')
     if (a.preview) return { x, y, width: 0, height: 0,
-      drawingSurface: !!a.mouse && !node.closest('button,a,[role=button],input,select,textarea,[onclick],[contenteditable=true]') }
+      drawingSurface: !!a.mouse && !embedded && !node.closest('button,a,[role=button],input,select,textarea,[onclick],[contenteditable=true]') }
     throw Error('坐标点击须通过原生鼠标执行')
   }
   if (name === 'page_select' || name === 'browser_click' || name === 'browser_type' || name === 'browser_key') {
@@ -568,13 +617,17 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     }
     const field = el instanceof HTMLInputElement
     if (name === 'browser_click') {
-      if (field && (el.type==='password'||(el.type==='file'&&!a.internalFilePicker))) throw Error('请手动操作')
-      if (el instanceof HTMLAnchorElement && (!clean(el.href) || el.hasAttribute('download')))
+      if(field && el.type==='password' && !loginAccess){
+        if(a.loginGate)throw Error('LOGIN_PAGE_APPROVAL_REQUIRED')
+        throw Error('请手动操作')
+      }
+      if (field && el.type==='file'&&!a.internalFilePicker) throw Error('请手动操作')
+      if (el instanceof HTMLAnchorElement && !supportedAnchor(el))
         throw Error('不支持此链接')
       if (
-        secretPage() &&
+        locked() &&
         !(
-          !state.vaultProtected &&
+          !vaultLocked &&
           el instanceof HTMLAnchorElement &&
           el.protocol === 'https:' &&
           !el.username &&
@@ -591,7 +644,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       )
         throw Error('登录页仅支持提交按钮')
       if (a.canvas || el instanceof HTMLCanvasElement) {
-        if (!(el instanceof HTMLCanvasElement) || secretPage() || el.closest('form,label,a[download]'))
+        if (!(el instanceof HTMLCanvasElement) || locked() || el.closest('form,label,a[download]'))
           throw Error('请指定普通画布')
         const point = a.canvas ?? { unit: 'percent', x: 50, y: 50 }
         await position()
@@ -613,7 +666,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
       }
       const rect = await aim()
       if (a.option !== undefined) {
-        if (!(el instanceof HTMLSelectElement) || el.multiple || secretPage()) throw Error('请选择普通单选下拉框')
+        if (!(el instanceof HTMLSelectElement) || el.multiple || locked()) throw Error('请选择普通单选下拉框')
         const option = el.options[a.option]
         if (!option || option.matches(':disabled') || option.hidden) throw Error('选项不可用')
         if (a.preview) {
@@ -634,7 +687,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
         el.click()
       }
     } else if (name === 'browser_key') {
-      if (secretPage()) throw Error('登录页不支持按键')
+      if (locked()) throw Error('登录页不支持按键')
       const rect = await aim()
       if (a.preview) return rect
       el.focus({ preventScroll: true })
@@ -652,19 +705,23 @@ export async function pageCommand(origin: string, name: string, a: Record<string
         el.autocomplete.includes('one-time-code')
       )
         throw Error('不支持的输入框')
+      let sameOriginForm = true
+      if (field && el.type === 'password' && el.form) {
+        try {
+          sameOriginForm = new URL(el.form.action || location.href).origin === origin
+        } catch {
+          sameOriginForm = false
+        }
+      }
       if (
         field &&
         el.type === 'password' &&
-        (!a.confirmed ||
-          location.protocol !== 'https:' ||
-          !el.form ||
-          el.form.method !== 'post' ||
-          new URL(el.form.action).origin !== origin)
+        (!a.confirmed || location.protocol !== 'https:' || !sameOriginForm)
       )
-        throw Error('密码仅允许在已确认的 HTTPS 同源表单中填写')
+        throw Error('密码仅允许在已确认的 HTTPS 同源页面中填写')
       if (a.confirmed && !(field && el.type === 'password')) throw Error('输入框已改变')
       const rect = await aim()
-      if (a.preview) return { ...rect, privateInput: secretPage() || el.autocomplete.includes('cc-') }
+      if (a.preview) return { ...rect, privateInput: locked() || el.autocomplete.includes('cc-') }
       if(field && el.type==='number'){
         const probe=el.cloneNode(false) as HTMLInputElement
         probe.value=a.text
@@ -710,7 +767,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
   }
   if (!v || v.mediaKeys) throw Error('没有可操作的普通视频')
   if (name === 'video_rect') {
-    if (secretPage()) throw Error('登录页禁止定位视频')
+    if (locked()) throw Error('登录页禁止定位视频')
     v.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
     const { x, y, width, height } = v.getBoundingClientRect()
     return { x, y, width, height }
@@ -744,7 +801,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     for (let i = 0; i < 150 && (v.seeking || v.readyState < 2); i++) await new Promise((r) => setTimeout(r, 60))
     if (v.seeking || v.readyState < 2 || !v.isConnected || v.mediaKeys) throw Error('无法定位视频')
     if (name === 'video_frame') {
-      if (secretPage()) throw Error('登录页禁止截屏')
+      if (locked()) throw Error('登录页禁止截屏')
       await new Promise((r) => setTimeout(r, 100))
       if (a.embedded) {
         const canvas = document.createElement('canvas')

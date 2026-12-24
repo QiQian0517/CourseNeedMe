@@ -1,3 +1,5 @@
+import type { Mode, Risk } from './permissions'
+
 export interface PluginPin {
   id: string
   version: string
@@ -19,15 +21,74 @@ export interface Registry {
   plugins: CatalogItem[]
   url: string
 }
+export interface PluginPermission {
+  key: string
+  label: string
+  description: string
+  risk: Risk
+  modes: Mode[]
+}
+export interface PluginPermissionGroup {
+  id: string
+  name: string
+  permissions: PluginPermission[]
+}
+export interface PluginLearningRef {
+  memory: string[]
+  skills: string[]
+}
+export interface PluginLearningMemoryEntry {
+  file: string
+  id: string
+  title: string
+  category: string
+  type: string
+  tags: string[]
+  aliases?: string[]
+  when?: string
+  avoid?: string
+  scope?: string
+  favorite?: boolean
+  verified?: boolean
+  body: string
+  hash: string
+}
+export interface PluginLearningSkillEntry {
+  file: string
+  id: string
+  skillName: string
+  header: string
+  when: string
+  title: string
+  body: string
+  hash: string
+}
+export interface PluginLearningPack {
+  id: string
+  name: string
+  revision: string
+  enabled: boolean
+  memory: PluginLearningMemoryEntry[]
+  skills: PluginLearningSkillEntry[]
+}
 export interface PluginInfo extends PluginDescription {
   matches: string[]
   sha256: string
   version: string
   dependencies: PluginPin[]
+  automation?: { mouseCurves?: string; autoApprove?: string }
+  learning?: PluginLearningRef
+  permissions: PluginPermission[]
+  prompts: string[]
+}
+export interface PluginFeatures {
+  mouseCurves: boolean
+  autoApprove: boolean
 }
 export interface InstalledPlugin extends PluginInfo {
   official: boolean
   enabled: boolean
+  features: PluginFeatures
   revision: string
   folder: string
   registry?: string

@@ -1,7 +1,8 @@
 require('electron').app.commandLine.appendSwitch('use-fake-device-for-media-stream')
 const { BrowserWindow } = require('electron')
-require('./learning-harness.cjs')(async ({ ui, raw, view, shell, wait, assert, page, tab }) => {
+require('./learning-harness.cjs')(async ({ ui, raw, view, shell, wait, assert, page, tab, dir }) => {
   const answer = require('./answer-approval.cjs')
+  const { installPermissionPlugin } = require('./permission-plugin.cjs')
   const modals = () => BrowserWindow.getAllWindows().filter(w => w.isModal() && w.isVisible())
   const finish = async id => {
     for (let i = 0; i < 100; i++) {
@@ -58,6 +59,7 @@ require('./learning-harness.cjs')(async ({ ui, raw, view, shell, wait, assert, p
   console.log('each history ask auto-approved once without changing mode passed')
 
   await raw('browser_switch', { tab })
+  await installPermissionPlugin({ ui, dir, assert })
   await ui('ai.permission', 'verification', 'ask')
   for (let i = 0; i < 2; i++) {
     const pending = await raw('app_status', { requestVerification: true })

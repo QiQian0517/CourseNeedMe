@@ -1,18 +1,24 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { permissions, risks, type Mode, type Permission } from '@shared/permissions'
-const props=defineProps<{name:Permission|'all';mode:Mode;busy:boolean}>()
+import { permissionModes, permissions, risks, type Mode, type Permission, type PermissionInfo } from '@shared/permissions'
+const props=defineProps<{name:string;mode:Mode;busy:boolean;info?:PermissionInfo;allowAutoApprove?:boolean}>()
 const emit=defineEmits<{select:[mode:Mode]}>()
 const expanded=ref(false)
-const info=computed(()=>props.name==='all'
-  ? {label:'全部权限',risk:'security' as const,description:'人机验证不参与批量设置。问号将其余权限设为每次询问，勾选后全部允许。叉号恢复批量设置前的状态。单独调整一项会退出批量模式，其他项保持不变。'}
-  : permissions[props.name])
+const info=computed<PermissionInfo>(()=>props.name==='all'
+  ? {label:'全部权限',risk:'security',description:'全部权限覆盖内置权限和插件注册的权限。勾选后全部允许；问号将全部设为每次询问；叉号全部关闭。单独调整一项会退出总开关，其他项保持不变。'}
+  : props.info ?? permissions[props.name as Permission])
 const risk=computed(()=>risks[info.value.risk])
 const labels={off:'关闭',ask:'询问',allow:'允许'}
 const icons={off:'fa-xmark',ask:'fa-question',allow:'fa-check'}
-const modes=computed<Mode[]>(()=>props.name==='verification'?['off','ask']:['off','ask','allow'])
-const title=(mode:Mode)=>props.name==='all'?{off:'退出批量模式并恢复原设置',ask:'全部询问',allow:'全部允许'}[mode]:props.name==='verification'&&mode==='off'?'禁止':labels[mode]
+const baseModes=computed<Mode[]>(()=>permissionModes(info.value))
+const modes=computed<Mode[]>(()=>
+  props.allowAutoApprove && !baseModes.value.includes('allow') ? [...baseModes.value,'allow'] : baseModes.value)
+const allowAlways=computed(()=>baseModes.value.includes('allow'))
+const title=(mode:Mode)=>props.name==='all'?{off:'全部关闭',ask:'全部询问',allow:'全部允许'}[mode]:mode==='off'&&!allowAlways.value?'禁止':labels[mode]
 const color=computed(()=>props.mode==='allow'?risk.value.color:props.mode==='ask'?'#12804e':'#697381')
+const summary=computed(()=>props.mode==='allow'
+  ? props.allowAutoApprove && !allowAlways.value ? '已允许' : '已授权'
+  : props.mode==='ask' ? '每次询问' : props.name==='all' ? '单独设置' : '已关闭')
 </script>
 
 <template>
@@ -25,13 +31,14 @@ const color=computed(()=>props.mode==='allow'?risk.value.color:props.mode==='ask
       <div class="segments" role="group" :aria-label="info.label" :data-permission="name">
         <button v-for="item in modes" :key="item" :data-mode="item" :aria-label="title(item)"
           :title="title(item)" :aria-pressed="mode===item" :disabled="busy"
-          @click="mode!==item && emit('select',item)"><i class="fa-solid" :class="icons[item]" aria-hidden="true"></i></button>
+          @click="(name==='all'||mode!==item)&&emit('select',item)"><i class="fa-solid" :class="icons[item]" aria-hidden="true"></i></button>
       </div>
     </div>
     <p v-show="expanded" :id="'permission-'+name">
-      <b>{{ mode==='allow'?'已授权':mode==='ask'?'每次询问':name==='all'?'单独设置':'已关闭' }}</b>
+      <b>{{ summary }}</b>
       · {{ risk.label }} · {{ info.description }}
-      <template v-if="mode==='ask'&&name!=='verification'">可仅决定本次请求，也可改为始终允许或始终不允许。</template>
+      <template v-if="allowAutoApprove">「允许」：AI 仍需逐次申请，由插件自动确认本次请求；「询问」：每次手动确认。</template>
+      <template v-if="mode==='ask'&&name!=='all'&&allowAlways">可仅决定本次请求，也可改为始终允许或始终不允许。</template>
     </p>
   </div>
 </template>

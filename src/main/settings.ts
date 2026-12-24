@@ -126,16 +126,18 @@ export class SettingsStore {
     renameSync(path+'.tmp',path)
   }
 
-  readPermissionBackup() {
-    try {return JSON.parse(readFileSync(this.file+'.ai-before-all','utf8'))}
-    catch {return null}
+  readBulkMode(): 'off' | 'ask' | 'allow' {
+    try {
+      const mode = readFileSync(this.file + '.ai-bulk', 'utf8')
+      return mode === 'ask' || mode === 'allow' ? mode : 'off'
+    } catch { return 'off' }
   }
-  writePermissionBackup(value:unknown) {
-    const path=this.file+'.ai-before-all'
-    if(!value)return rmSync(path,{force:true})
-    mkdirSync(dirname(path),{recursive:true})
-    writeFileSync(path+'.tmp',JSON.stringify(value),{mode:0o600})
-    renameSync(path+'.tmp',path)
+  writeBulkMode(mode: 'off' | 'ask' | 'allow') {
+    const path = this.file + '.ai-bulk'
+    if (mode === 'off') return rmSync(path, { force: true })
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path + '.tmp', mode, { mode: 0o600 })
+    renameSync(path + '.tmp', path)
   }
 
   readAsk(): string[] {
