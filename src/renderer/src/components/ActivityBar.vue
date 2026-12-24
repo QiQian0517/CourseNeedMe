@@ -11,6 +11,7 @@ watch(()=>store.view,view=>{
 const ITEMS = computed<{ id: SidebarView; icon: string; label: string }[]>(() => [
   { id: 'ai', icon: '', label: 'AI 控制' },
   { id: 'extensions', icon: 'fa-puzzle-piece', label: '拓展' },
+  ...(store.settings?.developerMode ? [{ id: 'developer' as const, icon: 'fa-code', label: '开发者选项' }] : []),
   ...activePanels.value.filter(p=>p.owner!=='video'||p.id==='videos').map(p=>p.owner==='video'
     ? {id:videoPage.value,icon:p.icon,label:'视频理解'} : p)
 ])

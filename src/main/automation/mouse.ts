@@ -153,8 +153,11 @@ export class AiMouse {
       ? {x: Math.round(this.held.point.x / scale), y: Math.round(this.held.point.y / scale)}
       : pointer.coordinates(size.width, size.height) ?? point
     if (this.held && name === 'mouse_move') pointer.action(side(this.held.button) + '键拖动', 0)
-    if (!this.held || current.x !== point.x || current.y !== point.y)
-      await move(current, point, name === 'mouse_move' ? a.durationMs : 145)
+    if (!this.held || current.x !== point.x || current.y !== point.y) {
+      const distance = Math.hypot(current.x - point.x, current.y - point.y) * scale
+      const duration = a.guidedClick ? Math.min(680, 145 + distance * 0.4) : 145
+      await move(current, point, name === 'mouse_move' ? a.durationMs : duration)
+    }
     validate()
     if (route) {
       if(a.mode==='draw')await down(1)

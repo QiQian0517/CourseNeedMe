@@ -31,7 +31,7 @@ require('./learning-harness.cjs')(async({assert,raw,ui,dir,fs,path,tab,wait,view
   await wait(2600)
   assert((await skill('get',{id:item.id})).body.endsWith('核对结论。'))
   await ui('memory.request','autoLearn',{enabled:false})
-  await assert.rejects(memory('save',{body:'关闭后禁止写入'}))
+  assert((await memory('save',{body:'长期记忆开启即可写入'})).id)
   await skill('save',{markdown:markdown.replace('course-notes','other')})
   await ui('skill.request','autoLearn',{enabled:false})
   await assert.rejects(skill('save',{markdown:markdown.replace('course-notes','new-skill')}))

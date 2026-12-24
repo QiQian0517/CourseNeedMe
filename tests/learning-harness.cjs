@@ -8,7 +8,7 @@ require('../out/main/index.js')
 let ui,
   server,
   calls = 0
-module.exports = (test, fixture = false) => {
+module.exports = (test, fixture = false, firstReview = false) => {
   async function main() {
     await app.whenReady()
     let shell
@@ -19,6 +19,7 @@ module.exports = (test, fixture = false) => {
     }
     const view = (code) => shell.executeJavaScript(code)
     ui = (...args) => view('window.api.invoke(...' + JSON.stringify(args) + ')')
+    if (!firstReview) await require('./skip-initial-review.cjs')(ui)
     const ai = await ui('ai.change', 'start', 0)
     const token = fs.readFileSync(
       path.join(
@@ -36,7 +37,7 @@ module.exports = (test, fixture = false) => {
       if (!res.ok) throw Error(name + ' ' + JSON.stringify(v).slice(0, 250))
       return v
     }
-    await raw('browser_tabs')
+    if (!firstReview) await raw('browser_tabs')
 
     async function waitForPage(url) {
       const origin = new URL(url).origin

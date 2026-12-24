@@ -32,13 +32,15 @@ require('./learning-harness.cjs')(async (ctx) => {
       memoryIds: [r.id],
     })
     assert(flow.id)
-    await library('autoLearn', { enabled: false })
+    await ui('extensions.skillPolicy',{first:false,required:false,interval:457})
+    await ui('extensions.memoryPolicy',{first:false,required:false,interval:137})
     const other = await library('memory_save', { body: '待删除' })
     await library('memory_manage', { id: other.id, expectedRevision: 1, action: 'trash' })
   } else {
     if (phase === 'restore') {
-      await assert.rejects(() => raw('memory_save', { body: '禁用时不应写入' }))
-      await library('autoLearn', { enabled: true })
+      assert.deepEqual(await ui('extensions.skillPolicy'),{first:false,required:false,interval:457})
+      assert.deepEqual(await ui('extensions.memoryPolicy'),{first:false,required:false,interval:137})
+      await ui('extensions.memoryPolicy',{first:false,required:true,interval:200})
     }
     const cards = await raw('memory_find', { query: '等待稳定' })
     assert.equal(cards.total, 2)

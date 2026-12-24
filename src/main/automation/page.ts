@@ -67,7 +67,7 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     }
   }
   const roots: (Document | ShadowRoot)[] = [document]
-  if (name==='classic_hit'||name==='spatial_surface'||['page_snapshot', 'page_tables', 'page_hit_test', 'inspect', 'stamp', 'keyboard_target', 'safe_view', 'browser_screenshot', 'browser_click', 'browser_click_point', 'browser_scroll', 'frame_rect'].includes(name)) {
+  if (name==='link_preview'||name==='classic_hit'||name==='spatial_surface'||['page_snapshot', 'page_tables', 'page_hit_test', 'inspect', 'stamp', 'keyboard_target', 'safe_view', 'browser_screenshot', 'browser_click', 'browser_click_point', 'browser_scroll', 'frame_rect'].includes(name)) {
     for (const root of roots) {
       for (const host of root.querySelectorAll('*')) if (host.shadowRoot) roots.push(host.shadowRoot)
     }
@@ -109,6 +109,54 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     throw Error('登录表单已保护')
   if (window !== window.top && ['page_snapshot', 'browser_click'].includes(name) && secretPage())
     throw Error('不支持内嵌登录表单')
+  if (name === 'link_preview') {
+    if (secretPage()) return null
+    // page_links omits query and fragment. A shortened URL is usable only
+    // when all matching links agree. Never substitute the page's destination.
+    const exact: HTMLAnchorElement[] = [], shortened: HTMLAnchorElement[] = []
+    const allowShort = !a.realClick && clean(a.href) === a.href
+    const eligible = (el: HTMLAnchorElement) =>
+      el.isConnected && !el.closest('[inert],[aria-disabled=true],[aria-hidden=true],form') &&
+      !el.hasAttribute('download') && el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    for (const root of roots) {
+      for (const el of root.querySelectorAll<HTMLAnchorElement>('a[href]:not([download])')) {
+        if (!(el instanceof HTMLAnchorElement)) continue
+        const href = el.href
+        if (href === a.href) {
+          if (eligible(el)) exact.push(el)
+        } else if (allowShort && href.startsWith(a.href) && clean(href) === a.href && eligible(el)) {
+          shortened.push(el)
+        }
+      }
+    }
+    const links = exact.length ? exact : shortened
+    if (!links.length || (!exact.length && links.some(el => el.href !== links[0].href))) return null
+    const point = (el: HTMLAnchorElement) => {
+      const clip = clipped(el)
+      if (!clip.width || !clip.height) return null
+      // Wrapped links can have empty space in the center of their bounding box.
+      for (const part of el.getClientRects()) {
+        const x = Math.max(part.left, clip.x), y = Math.max(part.top, clip.y)
+        const width = Math.min(part.right, clip.x + clip.width) - x
+        const height = Math.min(part.bottom, clip.y + clip.height) - y
+        if (width > 0 && height > 0 && hit(el, x + width / 2, y + height / 2))
+          return { x, y, width, height }
+      }
+      return null
+    }
+    for (const link of links) {
+      const rect = point(link)
+      if (rect) return rect
+    }
+    const link = links.find(el => {
+      const r = el.getBoundingClientRect()
+      return r.width && r.height && (!clipped(el).width || !clipped(el).height)
+    })
+    if (!link) return null
+    const href = link.href
+    await reveal(link)
+    return eligible(link) && link.href === href && !secretPage() ? point(link) : null
+  }
   if (name === 'keyboard_target') {
     let el = document.activeElement
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement

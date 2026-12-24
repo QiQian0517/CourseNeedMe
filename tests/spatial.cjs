@@ -32,6 +32,7 @@ async function main() {
     await wait(150)
   }
   assert(ui, 'dev window')
+  await require('./skip-initial-review.cjs')(ui)
   const ai = await ui('ai.change', 'start', 0)
   const token = fs.readFileSync(
     path.join(

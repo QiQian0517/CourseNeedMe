@@ -63,7 +63,7 @@ export function learningTools<T>(tool: (description: string, shape: z.ZodRawShap
     memory: tool('长期记忆。find 按 query 或 tab 查偏好、事实和踩坑记录，get 按 id 读详情，save 写 body，manage 整理。仅存笔记，不执行操作。例 {op:"find",args:{query:"偏好"}}。', {
       op:z.enum(['find','get','save','manage']).default('find'),args:data.default({}),schema:z.boolean().optional(),
     }),
-    skill: tool('可复用工作流。find 搜索，get 按 id 读取 SKILL.md，save 传 markdown（含 name 和 description 的 YAML 头及 Markdown 步骤），manage 整理。附加 definition 可交给 fast_response。', {
+    skill: tool('可复用工作流。建议按需新增、更新或调用技能。find 搜索，get 按 id 读取 SKILL.md，save 传 markdown（含 name 和 description 的 YAML 头及 Markdown 步骤），manage 整理。附加 definition 可交给 fast_response。', {
       op:z.enum(['find','get','save','manage']).default('find'),args:data.default({}),schema:z.boolean().optional(),
     }),
     fast_response: tool('限时或动态目标直接调用。本地监听与执行，空参数看方案。prepare 生成，help 查模板，validate/run 传 tab 和 definition 或 id，status/result/cancel 传 runId。例 {op:"status",args:{runId:"…"}}。', {

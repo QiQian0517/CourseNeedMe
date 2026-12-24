@@ -27,6 +27,7 @@ async function main() {
   }
   assert(ui, 'dev window')
   await ui('extensions.set','spatial',true)
+  await require('./skip-initial-review.cjs')(ui)
   const ai = await ui('ai.change', 'start', 0)
   const token = fs.readFileSync(
     path.join(

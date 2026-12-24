@@ -1,3 +1,4 @@
+import { aspectRatios, resolutions } from '../shared/viewport'
 import type { Permission } from '../shared/permissions'
 import { writeFile } from 'node:fs/promises'
 import { interceptFiles } from './dialogFiles'
@@ -54,9 +55,6 @@ type Viewport = { mode: 'window' | 'ratio' | 'fixed'; width?: number; height?: n
 type ViewChange = Partial<Viewport> & { zoom?: number }
 
 const zoomLevels = [25,50,67,75,80,90,100,110,125,150,175,200,250,300,400,500]
-const aspectRatios = ['16:9','16:10','4:3','3:2','1:1','21:9','9:16','3:4']
-const resolutions = ['390×844','768×1024','1024×768','1280×720','1366×768','1440×900','1920×1080','2560×1440','3840×2160']
-
 class Tab {
   retry?: () => void
   leaving = 0
@@ -212,7 +210,11 @@ export class Browser {
   constructor(
     readonly session: Session,
     private readonly deps: BrowserDeps
-  ) { this.classic = new Classic(session) }
+  ) {
+    this.classic = new Classic(session)
+    const settings = deps.settings.get()
+    this.aiPointer.setTrail(settings.developerMode ? settings.pointerTrail : 0)
+  }
 
   get window(): BrowserWindow | null {
     return this.win
@@ -409,7 +411,7 @@ export class Browser {
     return existing
   }
 
-  newTab(url?: string, opts: { historyPage?: 'user' | 'ai'; active?: boolean; after?: number; incognito?: boolean; popup?: import("electron").BrowserWindowConstructorOptions } = {}): Tab {
+  newTab(url?: string, opts: { ai?: boolean; historyPage?: 'user' | 'ai'; active?: boolean; after?: number; incognito?: boolean; popup?: import("electron").BrowserWindowConstructorOptions } = {}): Tab {
     const incognito = opts.incognito ?? (opts.after != null && !!this.tabs.get(opts.after)?.incognito)
     const group = incognito ? (this.group ??= this.deps.createPrivate()) : undefined
     const popup = opts.popup
@@ -431,6 +433,14 @@ export class Browser {
       }
     })
     const tab = new Tab(this.nextId++, view, incognito)
+    // Apply before the first layout, including links that open a new renderer.
+    if (opts.ai && !incognito && !opts.historyPage) {
+      const { aiViewportMode: mode, aiResolution, aiAspectRatio } = this.deps.settings.get()
+      if (mode === 'fixed' || mode === 'ratio') {
+        const [width, height] = (mode === 'fixed' ? aiResolution : aiAspectRatio).split(/[×:]/).map(Number)
+        tab.viewport = { mode, width, height }
+      }
+    }
     this.tabs.set(tab.id, tab)
     const anchor = opts.after != null ? this.order.indexOf(opts.after) : this.order.length - 1
     this.order.splice(anchor + 1, 0, tab.id)
@@ -830,6 +840,7 @@ export class Browser {
             }
           },
           createWindow: popup => this.newTab(undefined, {
+            ai: tab === this.activeTab && !!this.aiControlsPage?.(),
             after: tab.id, active: details.disposition !== 'background-tab', popup
           }).wc
         }
@@ -888,7 +899,7 @@ export class Browser {
       if (TRUSTED_PROTOCOLS.has(protocol)) this.confirmExternal(from,protocol,url)
       return
     }
-    this.newTab(url, { after: from.id, active: disposition !== 'background-tab' })
+    this.newTab(url, { ai: from === this.activeTab && !!this.aiControlsPage?.(), after: from.id, active: disposition !== 'background-tab' })
   }
 
   private showContextMenu(tab: Tab, params: ContextMenuParams): void {
@@ -916,7 +927,7 @@ export class Browser {
         if (tab.failedUrl) void this.load(tab, tab.failedUrl)
         else tab.wc.reload()
       },
-      newTab: (url) => this.newTab(url, { after: tab.id }),
+      newTab: (url) => this.newTab(url, { ai: tab === this.activeTab && !!this.aiControlsPage?.(), after: tab.id }),
       notify: this.deps.notify,
       videoEnabled: this.deps.settings.enabled('video'),
       downloadUrl: (url) => this.downloadFromPage(tab, url)
@@ -1084,7 +1095,9 @@ export class Browser {
       const height = Math.max(1, Math.round(h * fit))
       tab.view.setBounds({ x: Math.round(slot.x + (slot.width - width) / 2),
         y: Math.round(slot.y + (slot.height - height) / 2), width, height })
-      if (mode === 'fixed') {
+      // The new WebContents has no renderer until its first navigation commits.
+      // did-navigate reapplies this layout once device emulation is safe.
+      if (mode === 'fixed' && tab.wc.getURL() && tab.wc.getURL() !== 'about:blank') {
         tab.fit = fit
         tab.wc.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: { width: w, height: h },
           viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: { width: w, height: h }, scale: fit })

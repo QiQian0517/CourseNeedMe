@@ -60,6 +60,7 @@ b { position:absolute; left:16px; top:18px; background:#5744d8; border:1px solid
 #display-preview .branch::after { content:'›'; float:right; font-size:18px }
 #display-preview .selected { background:linear-gradient(110deg,#287bff,#813df7); color:white }
 </style>
+<svg id="trail" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></svg>
 <div id="display-preview"></div>
 <div id="choices"></div>
 <div id="watching"><span>
@@ -77,6 +78,64 @@ b { position:absolute; left:16px; top:18px; background:#5744d8; border:1px solid
 <svg width="25" height="30" viewBox="0 0 25 30"><defs><linearGradient id="g" x2="1" y2="1">
 <stop stop-color="#287bff"/><stop offset="1" stop-color="#923bff"/></linearGradient></defs>
 <path d="M1 1L23 15L14 17L19 26L14 29L9 19L3 26Z" stroke="white" stroke-width="2" stroke-linejoin="round" fill="url(#g)"/></svg><b>AI</b></div>`
+
+// Runs only in the trusted pointer overlay. Sample its rendered transform so
+// toolbar animations and streamed page movements follow the same path.
+function installTrail(seconds: number) {
+  const root = document.getElementById('trail')!
+  const pointer = document.getElementById('pointer')!
+  const state = window as Window & { stopTrail?: () => void }
+  state.stopTrail?.()
+  if (!seconds) return
+  let previous: {x:number;y:number} | undefined
+  let frame = 0
+  let segment: SVGPathElement | undefined
+  let started = 0
+  function sample(now: number) {
+    frame = 0
+    if (!pointer.style.transform) return
+    const {x,y} = pointer.getBoundingClientRect()
+    if (previous && (x !== previous.x || y !== previous.y)) {
+      // Batch short stretches together. Chromium fades and expires idle paths.
+      if (!segment || now - started >= 100) {
+        started = now
+        const path = document.createElementNS('http://www.w3.org/2000/svg','path')
+        path.setAttribute('d','M'+previous.x+' '+previous.y)
+        path.setAttribute('fill','none')
+        path.setAttribute('stroke','#7254ff')
+        path.setAttribute('stroke-width','3')
+        path.setAttribute('stroke-linejoin','round')
+        path.setAttribute('stroke-linecap','round')
+        root.append(path)
+        path.animate([{opacity:0.9},{opacity:0}],{duration:seconds*1000,fill:'forwards'}).onfinish=()=>path.remove()
+        segment = path
+      }
+      segment.setAttribute('d',segment.getAttribute('d')+' L'+x+' '+y)
+    }
+    previous = {x,y}
+    if (pointer.getAnimations().length) schedule()
+  }
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(sample)
+  }
+  function clear() {
+    cancelAnimationFrame(frame)
+    frame = 0
+    previous = segment = undefined
+    for (const animation of root.getAnimations({subtree:true})) animation.cancel()
+    root.replaceChildren()
+  }
+  const observer = new MutationObserver(schedule)
+  observer.observe(pointer,{attributes:true,attributeFilter:['style']})
+  window.addEventListener('resize',clear)
+  state.stopTrail = () => {
+    observer.disconnect()
+    window.removeEventListener('resize',clear)
+    clear()
+    delete state.stopTrail
+  }
+  schedule()
+}
 
 function paint(x: number, y: number, width: number, height: number, typing: boolean, replay: boolean, toolbar: boolean) {
   const pointer = document.getElementById('pointer')!
@@ -304,7 +363,26 @@ export class AiPointer {
     this.finishTyping()
   }
 
+  private trailSeconds = 0
+  private trailInstalled = false
+  setTrail(seconds: number) {
+    if (seconds === this.trailSeconds) return
+    this.trailSeconds = seconds
+    if (this.layer?.isVisible()) void this.syncTrail(this.layer).catch(() => {})
+  }
+
+  private async syncTrail(win: BrowserWindow) {
+    await this.ready
+    if (win.isDestroyed() || this.layer !== win) return
+    this.trailInstalled = !!this.trailSeconds
+    await win.webContents.executeJavaScript('(' + installTrail.toString() + ')(' + this.trailSeconds + ')')
+  }
+
   hide() {
+    if (this.trailInstalled && this.layer && !this.layer.isDestroyed()) {
+      this.trailInstalled = false
+      void this.layer.webContents.executeJavaScript('window.stopTrail?.()').catch(() => {})
+    }
     this.generation++
     if (this.layer && !this.layer.isDestroyed()) this.layer.hide()
   }
@@ -518,6 +596,8 @@ export class AiPointer {
     }
     const win = this.layer
     await this.ready
+    if (generation !== this.generation || win.isDestroyed() || parent.isDestroyed()) return
+    if (this.trailSeconds && !this.trailInstalled) await this.syncTrail(win)
     if (generation !== this.generation || win.isDestroyed() || parent.isDestroyed()) return
     win.setBounds(this.overlayBounds(parent))
     win.showInactive()

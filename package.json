@@ -1,6 +1,6 @@
 {
   "name": "courseneedme",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "桌面视频下载浏览器与本地语音转写工具",
   "main": "./out/main/index.js",
   "private": true,
@@ -18,7 +18,7 @@
     "test:search": "node --experimental-strip-types tests/search.test.mjs",
     "test:clips": "electron tests/clips.cjs",
     "test:asr:hardware": "electron tests/asr-hardware.cjs",
-    "test:plugins": "electron tests/learning-tools.cjs && electron tests/ai-discovery.cjs && electron tests/fast-response.cjs",
+    "test:plugins": "electron tests/first-review.cjs && electron tests/memory-policy.cjs && electron tests/skill-policy.cjs && electron tests/learning-tools.cjs && electron tests/ai-discovery.cjs && electron tests/fast-response.cjs",
     "test:learning": "npm run typecheck && npm run build && npm run test:workflow:unit && npm run test:memory:library && npm run test:plugins && npm run test:learning:restart && npm run test:workflow && npm run test:workflow:visual && npm run test:workflow:media && npm run test:workflow:e2e && npm run test:workflow:events",
     "test:learning:restart": "node tests/learning-restart.cjs",
     "test:workflow:unit": "node --experimental-strip-types tests/workflow-unit.mjs",

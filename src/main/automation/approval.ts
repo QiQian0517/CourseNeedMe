@@ -6,6 +6,7 @@ import { permissions, risks, type Permission } from '../../shared/permissions'
 export class Approvals {
   private modal?: BrowserWindow
   private pending?: { id:string; key:Permission; action:string; state:string; result?:unknown }
+  autoApprove: () => boolean = () => false
   get waiting(){return this.pending?.state==='waiting'||this.pending?.state==='running'}
   status(id?:string) {
     const p=this.pending
@@ -27,10 +28,11 @@ export class Approvals {
     this.pending=undefined
     this.modal?.destroy()
   }
-  async show(parent:BrowserWindow,key:Permission|'all',detail:string,once:boolean) {
+  async show(parent:BrowserWindow,key:Permission|'all'|'developer',detail:string,once:boolean) {
     if(this.modal || parent.isDestroyed())return false
     if(key==='verification'&&!once)return false
-    const info=key==='all'?{label:'全部允许',risk:'security' as const,
+    const info=key==='developer'?{label:'开发者选项',risk:'security' as const,
+      description:'实验性功能可能不稳定，导致操作异常。启用「自动同意询问」后，AI 的权限请求可能在未经你逐次确认的情况下获准，存在隐私泄露和误操作风险。'}:key==='all'?{label:'全部允许',risk:'security' as const,
       description:'不含人机验证。所有连接的 AI 都可使用密码、文件、历史、剪贴板、拓展和打印，并可同意网站访问位置、摄像头、麦克风、外设、局域网和外部应用，可能导致隐私泄露或数据损失。'}:permissions[key]
     const risk=risks[info.risk]
     const w=this.modal=new BrowserWindow({parent,modal:true,show:false,frame:false,width:once?540:456,height:348,
@@ -44,7 +46,7 @@ export class Approvals {
     footer{display:flex;gap:8px;justify-content:flex-end;margin-top:auto;padding-top:15px}button{font:600 13px system-ui;border:0;border-radius:8px;padding:11px 12px;cursor:pointer;color:#43475a;background:#eef0f6}
     #yes{background:var(--tone);color:white}button:focus-visible{outline:2px solid var(--tone);outline-offset:2px}button:hover{filter:brightness(.94)}
     @media(prefers-color-scheme:dark){body{background:#212331;color:white}p{color:#cfd3de}article{background:#313548}b{color:color-mix(in srgb,var(--tone),white 40%)}}</style>
-    <b>CourseNeedMe · ${risk.label}</b><h2>${once?'本次请求':'持续授权'} · ${info.label}</h2><p>${info.description}</p><article dir=auto></article>
+    <b>CourseNeedMe · ${risk.label}</b><h2>${key==='developer'?'确认开启':once?'本次请求':'持续授权'} · ${info.label}</h2><p>${info.description}</p><article dir=auto></article>
     <footer>${once?'<button id=never>改为始终不允许</button>':''}<button id=no>${once?'不允许':'取消'}</button><button id=yes>${once?'允许一次':'本人已经了解并自行承担风险，确认开启'}</button>${once&&key!=='verification'?'<button id=always>改为始终允许</button>':''}</footer>`
     return new Promise<boolean|'always'|'never'>(resolve=>{
       const finish=(yes:boolean|'always'|'never'=false)=>{
@@ -77,6 +79,14 @@ export class Approvals {
         run:()=>Promise<unknown>,remember:(mode:'off'|'allow')=>void,decline?:()=>void) {
     if(this.waiting || this.modal){decline?.();return this.waiting?this.notice():{ok:false,code:'APPROVAL_BUSY'}}
     const p:NonNullable<Approvals['pending']>=this.pending={id:randomUUID(),key,action,state:'waiting'}
+    if(this.autoApprove()){
+      let allowed=true
+      try{allowed=!parent.isDestroyed()&&valid()}catch{allowed=false}
+      if(!allowed){p.state='cancelled';decline?.();return this.notice()}
+      p.state='running'
+      void run().then(result=>{p.result=result;p.state='completed'},()=>{p.state='failed';decline?.()})
+      return this.notice()
+    }
     void this.show(parent,key,detail,true).then(async yes=>{
       if(this.pending!==p || p.state!=='waiting'){decline?.();return}
       if(!yes || !valid()){p.state=yes?'cancelled':'denied';decline?.();return}

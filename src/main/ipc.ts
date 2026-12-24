@@ -95,6 +95,8 @@ export async function registerIpc(deps: IpcDeps): Promise<Automation> {
       if(changed&&settings.enabled('classic'))browser.updateClassic(origin, allow)
       return publicSettings()
     },
+    'extensions.skillPolicy': (_,change) => ai.skillPolicy(change),
+    'extensions.memoryPolicy': (_,change) => ai.memoryPolicy(change),
     'extensions.writing': (_,id,allow) => ai.writingPreference(id,allow),
     'extensions.set': async (_, id, enabled) => {
       ai.native.set(id, enabled)
@@ -168,8 +170,14 @@ export async function registerIpc(deps: IpcDeps): Promise<Automation> {
     },
 
     'settings.update': async (_event, patch) => {
+      const current = settings.get()
+      if (patch?.developerMode === true && !current.developerMode &&
+          !await ai.confirmDeveloperMode(patch.autoApproveAsk ?? current.autoApproveAsk)) {
+        return { ...settings.get(), downloadDir: settings.downloadDir }
+      }
       const wasEnabled = settings.get().passwordManagerEnabled
       const next = settings.update(patch as Record<string, unknown>)
+      browser.aiPointer.setTrail(next.developerMode ? next.pointerTrail : 0)
       if (next.passwordManagerEnabled !== wasEnabled) {
         ai.resetVault()
         passwords.reset()

@@ -34,7 +34,7 @@ import type { Passwords } from '../passwords'
 import { toSrt, toText } from '../transcribe/formats'
 import { Sheets } from './sheets'
 import { Observer, Memory, diff } from './observe'
-import { actions, navigation, parseTool, failure, tools } from './tools'
+import { actions, navigation, parseTool, failure, tools, MemoryRequired, SkillRequired } from './tools'
 import { Usage } from './stats'
 import { AiKeyboard } from './keyboard'
 import { AiMouse } from './mouse'
@@ -126,6 +126,14 @@ export class Automation {
   private downloads = new Map<number, PageContext>()
   private historyAllowed = false
   private approvals = new Approvals()
+  async confirmDeveloperMode(autoApprove: boolean) {
+    const parent=this.browser.window
+    if(!parent)return false
+    const detail=autoApprove
+      ? '「自动同意询问」已保存为开启。确认后将立即恢复自动同意，请仅在可信环境中使用。'
+      : '确认后将在右侧栏显示开发者选项。你可以随时在设置中关闭，停用所有开发者功能。'
+    return (await this.approvals.show(parent,'developer',detail,false))===true
+  }
   private ask = new Set<string>()
   private extra=new Set<string>()
   private modes():Modes {
@@ -249,6 +257,64 @@ export class Automation {
   private get learning(){
     return this.library??=new LearningLibrary(join(app.getPath('userData'),'learning'),id=>this.deps.settings.enabled(id))
   }
+  private skillSteps={read:0}
+  skillPolicy(change?:{required:boolean;interval:number;first?:boolean}){
+    const policy=this.learning.reviewPolicy(change,'skill')
+    if(!policy.required)this.skillSteps={read:0}
+    return policy
+  }
+  private skillStatus(){
+    if(!this.deps.settings.enabled('skill'))return undefined
+    const policy=this.learning.reviewPolicy(undefined,'skill')
+    return policy.required?{...policy,readRemaining:Math.max(0,policy.interval-this.skillSteps.read)}:policy
+  }
+  private memorySteps={read:0,write:0}
+  memoryPolicy(change?:{required:boolean;interval:number;first?:boolean}){
+    const policy=this.learning.reviewPolicy(change)
+    if(!policy.required)this.memorySteps={read:0,write:0}
+    return policy
+  }
+  private memoryStatus(){
+    if(!this.deps.settings.enabled('memory'))return undefined
+    const policy=this.learning.reviewPolicy()
+    if(!policy.required)return policy
+    return {...policy,readRemaining:Math.max(0,policy.interval-this.memorySteps.read),
+      writeRemaining:Math.max(0,policy.interval-this.memorySteps.write)}
+  }
+  // Only the external HTTP/MCP boundary advances these counters.
+  private async externalTool(name:string,args:Record<string,any>){
+    if(this.approvals.waiting ||
+       ['app_status','workflow_cancel','workflow_status','workflow_result','keyboard_up','mouse_up'].includes(name))
+      return this.record(name,args)
+    const skills=this.skillStatus()
+    const memory=this.memoryStatus()
+    if(!memory?.required&&!skills?.required)return this.record(name,args)
+    const interval=memory?.required?memory.interval:Infinity
+    const skillSteps=this.skillSteps
+    const review=name==='workflow_find'||name==='workflow_get'
+    const steps=this.memorySteps
+    const read=name==='memory_find'||name==='memory_get'
+    const write=name==='memory_save'
+    if(!read&&!write&&!review){
+      const due=[]
+      if(steps.read>=interval)due.push('读取 memory({op:"find",args:{query:"相关关键词"}}) 或 get')
+      if(steps.write>=interval)due.push('新建或更新 memory({op:"save",args:{body:"经验证的通用经验"}})，先查重，不存隐私，不编造')
+      const skillDue=skills?.required && skillSteps.read>=skills.interval
+      const prompt='用 skill({op:"find",args:{query:"任务关键词"}}) 或 get 查阅技能。只需查阅，建议按需新增、更新或调用技能。'
+      if(due.length)throw new MemoryRequired('请先'+due.join('，并')+'。'+(skillDue?'同时请'+prompt+'顺序不限。':'')+'完成后重试原调用。')
+      if(skillDue)throw new SkillRequired(prompt)
+      if(skills?.required)skillSteps.read++
+      if(memory?.required){steps.read++;steps.write++}
+      return this.record(name,args)
+    }
+    const result=await this.record(name,args)
+    if(typeof result?.total==='number'||result?.id||Array.isArray(result)){
+      if(read)steps.read=0
+      if(review)skillSteps.read=0
+    }
+    if(write && result?.id && result?.revision)steps.write=0
+    return result
+  }
   writingPreference(id:'memory'|'skill',allow?:boolean){
     if(!['memory','skill'].includes(id)||(allow!==undefined&&typeof allow!=='boolean'))throw Error('无效拓展设置')
     return this.learning.config(allow,id).autoLearn
@@ -358,6 +424,8 @@ export class Automation {
         this.keyboard.release()
       }
     },id=>{
+      if(id==='skill')this.skillSteps={read:0}
+      if(id==='memory')this.memorySteps={read:0,write:0}
       if(id==='fast_response')this.workflows.clear()
       if(id==='skill'&&this.workflows.active?.a.id)this.workflows.stop()
       if(!(['memory','skill','fast_response'] as const).some(key=>deps.settings.enabled(key))){
@@ -366,6 +434,10 @@ export class Automation {
       }
     })
     this.extra=new Set(deps.settings.readExtraPermissions())
+    this.approvals.autoApprove = () => {
+      const settings = this.deps.settings.get()
+      return settings.developerMode && settings.autoApproveAsk
+    }
     this.ask=new Set(deps.settings.readAsk())
     for(const keys of [this.extra,this.ask]){
       if(keys.delete('media')){
@@ -635,10 +707,15 @@ export class Automation {
     else if (action === 'start') {
       if (this.starting || this.api) throw Error('服务正在运行')
       this.usage = new Usage()
+      const skill=this.skillStatus()
+      const memory=this.memoryStatus()
+      const initial=memory?.required&&memory.first?memory.interval:0
+      this.skillSteps={read:skill?.required&&skill.first?skill.interval:0}
+      this.memorySteps={read:initial,write:initial}
       this.starting = true
       const api: LocalApi = new LocalApi((name, args) => {
         if (this.api !== api) throw Error('会话已结束')
-        return this.record(name, args)
+        return this.externalTool(name, args)
       }, name => this.visible(name),id=>this.visible('clip_status')?(this.clips.file(id)??this.recordings.file(id)):undefined)
       this.api = api
       const win = this.browser.window!
@@ -943,10 +1020,13 @@ export class Automation {
     if (this.pauseReason && name === 'history_list' && this.historyAllowed)
       return this.browser.history.forAI(a.query, a.offset, a.limit)
     if (!read && this.pauseReason) this.execution.run(this.revision, () => this.guard())
+    // Library access must not move the pointer, release held keys or close a page during a run.
+    if(['memory_find','memory_get','memory_save','workflow_find','workflow_get'].includes(name) && this.visible(name))
+      return this.learningRequest(name,a)
     if(['workflow_status','workflow_cancel','workflow_result'].includes(name)&&this.visible(name)){
       const result=await this.workflows.read(name,a,this.browser.window!.webContents)
       if(name==='workflow_result' && !this.pauseReason && !a.compact && !a.artifact && !a.eventId &&
-          result.done && this.deps.settings.enabled('memory') && this.learning.config().autoLearn && ['completed','failed','timed_out'].includes(result.state)) {
+          result.done && this.deps.settings.enabled('memory') && ['completed','failed','timed_out'].includes(result.state)) {
         return {...result,learningHint:result.state==='completed'
           ? '执行结束不代表目标达成。核实页面结果后，若有新经验，结束前用 memory 查重并保存经验，复用步骤由 skill 保存。'
           : '检查失败原因。可复现的坑用 memory 查重，再用 save 记录条件和纠正方法，不保存隐私或临时句柄。'}
@@ -1052,7 +1132,7 @@ export class Automation {
         check(existing.id)
         const record = this.browser.history.byId(a.id)
         if (!record || !site(record.url)) throw Error('浏览记录已不可用')
-        return { id: this.browser.newTab(record.url).id }
+        return { id: this.browser.newTab(record.url, { ai: true }).id }
       }
       if (!existing || this.browser.activeTab?.id !== existing.id) {
         const previous = this.browser.activeTab?.id
@@ -1210,6 +1290,8 @@ export class Automation {
       return {
         ...(a.abandon?{abandoned:this.approvals.cancel(a.abandon)}:{}),
         approval:this.approvals.status(a.approvalId),
+        memoryPolicy:this.memoryStatus(),
+        skillPolicy:this.skillStatus(),
         permissions:this.modes(),
         allAllowed:this.bulkMode==='allow', bulkMode:this.bulkMode,
         version: app.getVersion(),
@@ -1307,7 +1389,9 @@ export class Automation {
         results: results.filter((r) => r?.hits.length)
       }
     }
-    const target = tabs.find((t) => t.id === a.tab)
+    const sourceId = name==='browser_open' && a.realClick && a.tab==null ? this.browser.activeTab?.id : a.tab
+    const target = tabs.find((t) => t.id === sourceId)
+    let linkHref: string | undefined
     if (name === 'browser_open') {
       if (this.suspended) throw Error('正在截帧')
       if (a.tab != null && !target) throw Error('标签页不可用')
@@ -1318,11 +1402,47 @@ export class Automation {
       const api = this.api
       const win = this.browser.window!
       const active = this.browser.activeTab
-      try {
+      if (a.realClick) {
+        if (!active || active.id!==target?.id || active.incognito || active.historyPage || active.failedUrl ||
+            active.dialogs?.question || active.wc.isDestroyed() || active.wc.isLoadingMainFrame() ||
+            !site(active.wc.getURL()) || active.surface!==active.wc) throw Error('请先激活链接所在的普通网页')
+        linkHref=dest.href
+        name='browser_click_point'
+      }
+      // Preview only: a real DOM click could run site handlers or navigate twice.
+      if (!linkHref && active && (!target || active.id === target.id) && !active.incognito && !active.historyPage &&
+          !active.failedUrl && !active.dialogs?.question && !active.wc.isDestroyed() &&
+          !active.wc.isLoadingMainFrame() && site(active.wc.getURL()) && active.surface === active.wc) {
+        const before = active.wc.getURL()
+        const frame = active.wc.mainFrame
+        const verify = () => {
+          this.guard()
+          if (this.api !== api || !api?.url || this.browser.activeTab !== active || active.wc.isDestroyed() ||
+              active.wc.mainFrame !== frame || active.wc.getURL() !== before || active.dialogs?.question)
+            throw Error('原页面已变化，取消打开链接')
+        }
+        const rect = await this.execute(this.context(active.id), 'link_preview', {href:dest.href}).catch(() => null)
+        verify()
+        if (rect) {
+          const pointer = this.browser.aiPointer
+          pointer.setShape('hand')
+          try {
+            await pointer.show(win, active.view.getBounds(), rect, active.fit * active.wc.getZoomFactor(), false)
+            verify()
+            pointer.action('左击')
+            await delay(200)
+            verify()
+            return {id:this.browser.newTab(dest.href, { ai: true, after: active.id }).id}
+          } finally {
+            pointer.setShape('pointer')
+          }
+        }
+      }
+      if (!linkHref) try {
         await this.browser.aiPointer.toolbar(win, 'new')
         this.guard()
         if (this.api !== api || !api?.url || this.browser.activeTab !== active) throw Error('操作已取消')
-        const tab = this.browser.newTab()
+        const tab = this.browser.newTab(undefined, { ai: true })
         const address = await this.browser.aiPointer.toolbar(win, 'address')
         if (address) this.browser.aiPointer.keyHint(dest.origin + dest.pathname, address)
         this.guard()
@@ -2050,7 +2170,14 @@ export class Automation {
         })
       return job.info()
     }
-    if (['browser_click', 'browser_type', 'browser_key'].includes(name)) {
+    let locateClick: (()=>Promise<Electron.Rectangle | null>) | undefined
+    if (linkHref) {
+      if (layer?.wc) throw Error('请先处理浏览器弹窗')
+      locateClick=()=>execute('link_preview',{href:linkHref,realClick:true})
+    }
+    if (name==='browser_click' && a.realClick) {
+      locateClick=()=>execute('browser_click',{...a,preview:true})
+    } else if (['browser_click', 'browser_type', 'browser_key'].includes(name)) {
       const rect = await execute(name, { ...a, preview: true, text: '' })
       if (rect.filePicker && name==='browser_click') {
         return this.mouse.run(g.wc,'mouse_click',{x:Math.floor(rect.x+rect.width/2),y:Math.floor(rect.y+rect.height/2),
@@ -2096,16 +2223,31 @@ export class Automation {
       const ids = new Set(tabs.map((t) => t.id))
       let failed: unknown
       try {
-        if (name === 'browser_click_point') {
+        if (name === 'browser_click_point' || locateClick) {
           // Use Chromium input so pointerdown-only controls and canvas games receive a real press.
           const verify = () => {
             check()
             if (this.browser.activeTab?.id !== g.id || !this.browser.window) throw Error('请先激活目标标签页')
           }
           verify()
+          const locate=async()=>{
+            const r=await locateClick!()
+            if(!r)throw Error('未找到可点击的精确匹配链接')
+            return {x:Math.floor(r.x+r.width/2),y:Math.floor(r.y+r.height/2),unit:'px'}
+          }
+          const point=locateClick?await locate():a
+          verify()
           await this.mouse.run(g.wc, 'mouse_click',
-            { ...a, button: 'left', count: 1, holdMs: 25, coordinateClick: true }, verify,
-            (op, args) => execute(op, op === 'browser_click_point' ? { ...args, coordinateClick: true } : args))
+            { ...point, button: 'left', count: 1, holdMs: 25, coordinateClick: true, guidedClick: !!locateClick }, verify,
+            async (op,args)=>{
+              if(op!=='browser_click_point')return execute(op,args)
+              if(locateClick){
+                const current=await locate()
+                if(current.x!==point.x||current.y!==point.y)throw Error('目标位置已改变，请重新定位')
+                verify()
+              }
+              return execute(op,{...args,coordinateClick:true})
+            })
         } else {
           await execute(name)
         }
@@ -2129,6 +2271,7 @@ export class Automation {
         current && !current.incognito && added.includes(current.id) ? await this.waitReady(current.id, 1250) : null
       return {
         ok: true,
+        ...(linkHref?{id:current?.id??g.id}:{}),
         new_tabs: added,
         active_tab: current && !current.incognito ? current.id : null,
         navigated: changed(),

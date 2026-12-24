@@ -62,7 +62,7 @@ export class LearningLibrary {
   private rows = new Map<string, Row>()
   private lastScan = 0
   private settings: string
-  private options = { autoLearn: true,autoSkill:true }
+  private options = { first:true,skillFirst:true, required:true, interval:200, skillRequired:true, skillInterval:500, autoSkill:true }
   private enabled:(id:'memory'|'skill'|'fast_response')=>boolean
   generation = 0
   constructor(root: string, enabled:(id:'memory'|'skill'|'fast_response')=>boolean=()=>true) {
@@ -78,7 +78,9 @@ export class LearningLibrary {
     }
     if (existsSync(this.settings)){
       const prefs=JSON.parse(read(this.settings))
-      this.options={autoLearn:prefs.autoLearn!==false,autoSkill:(prefs.autoSkill??prefs.autoLearn)!==false}
+      this.options={first:prefs.first!==false,skillFirst:prefs.skillFirst!==false,required:prefs.required!==false, interval:Number.isSafeInteger(prefs.interval)&&prefs.interval>0?prefs.interval:200,skillRequired:prefs.skillRequired!==false,
+        skillInterval:Number.isSafeInteger(prefs.skillInterval)&&prefs.skillInterval>0?prefs.skillInterval:500,
+        autoSkill:(prefs.autoSkill??prefs.autoLearn)!==false}
     }
     this.db = new DatabaseSync(join(root, 'workflows.sqlite'))
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -132,15 +134,30 @@ export class LearningLibrary {
     if(r.status!=='active'){rmSync(path,{force:true});return}
     if(!initial||!existsSync(path))atomic(path,skillDoc(r))
   }
-  config(autoLearn?:boolean,kind:'skill'|'memory'='memory'){
-    const key=kind==='skill'?'autoSkill':'autoLearn'
-    if(typeof autoLearn==='boolean'){
-      const next={...this.options,[key]:autoLearn}
+  reviewPolicy(change?: {required:boolean; interval:number; first?:boolean}, kind:"memory"|"skill"="memory"){
+    if(change!==undefined){
+      if(typeof change?.required!=='boolean'||!Number.isSafeInteger(change.interval)||change.interval<1)
+        throw Error('调用间隔必须是正整数')
+      if(change.first!==undefined && typeof change.first!=='boolean')throw Error('首次强制设置无效')
+      const next=kind==='skill'
+        ? {...this.options,skillFirst:change.first??this.options.skillFirst,skillRequired:change.required,skillInterval:change.interval}
+        : {...this.options,first:change.first??this.options.first,required:change.required,interval:change.interval}
       atomic(this.settings,JSON.stringify(next))
       this.options=next
       this.generation++
     }
-    return {autoLearn:this.options[key],generation:this.generation}
+    if(kind==='skill')return {first:this.options.skillFirst,required:this.options.skillRequired,interval:this.options.skillInterval}
+    const {required,interval,first}=this.options
+    return {required,interval,first}
+  }
+  config(autoLearn?:boolean,kind:'skill'|'memory'='memory'){
+    if(kind==='skill' && typeof autoLearn==='boolean'){
+      const next={...this.options,autoSkill:autoLearn}
+      atomic(this.settings,JSON.stringify(next))
+      this.options=next
+      this.generation++
+    }
+    return {autoLearn:kind==='memory'||this.options.autoSkill,generation:this.generation}
   }
   purge(id: string, revision: number) {
     if (!uid.test(id)) throw Error('条目不存在')
@@ -379,7 +396,7 @@ export class LearningLibrary {
     }
   }
   request(name: string, a: Row, local = false): any {
-    if (!local && !(name.startsWith('memory_')?this.options.autoLearn:this.options.autoSkill) && (name.endsWith('save') || name.endsWith('manage')))
+    if (!local && !name.startsWith('memory_') && !this.options.autoSkill && (name.endsWith('save') || name.endsWith('manage')))
       throw Error('用户已关闭自动学习')
     this.refresh(name.endsWith('save') || name.endsWith('manage'))
     const kind = name.startsWith('memory_') ? 'memory' : 'workflow'

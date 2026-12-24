@@ -96,9 +96,9 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
     zoom: z.number().int().min(25).max(500).optional()
   }),
   browser_switch: tool('切换到普通标签页', tab),
-  browser_open: tool('新标签打开 HTTP 或 HTTPS 网址。相对路径需提供普通网页 tab', {
+  browser_open: tool('新标签打开 HTTP 或 HTTPS 网址。当前页有匹配链接时显示点击动画，不触发原页面点击事件。相对路径需提供普通网页 tab。realClick:true 时移动 AI 鼠标点击活动页的精确匹配链接，按网页行为跳转，未匹配则失败', {
     tab: tab.tab.optional(),
-    path: z.string().min(1).max(2048).optional(), url:z.string().min(1).max(2048).optional()
+    realClick:z.boolean().optional(), path: z.string().min(1).max(2048).optional(), url:z.string().min(1).max(2048).optional()
   }),
   browser_close: tool('关闭指定的普通标签页', tab),
   browser_back: tool('后退', tab),
@@ -126,8 +126,8 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
   page_links: tool('获取页面链接，不返回查询参数', tab),
   page_images: tool('列出图片及替代文字', tab),
   page_find: tool('query 单词检索，queries 批量检索，context 上下文长度，controls=true 同时返回匹配控件和新快照。', { ...page, controls:z.boolean().optional(),query: phrase.optional(), queries:queries.optional(), context:z.number().int().min(0).max(500).default(80) }),
-  browser_click: tool('按 snapshot 和元素编号点击。自动滚动。原生 select 传 option 选项编号。自定义菜单先点展开再取快照。画布可传 canvas: {x,y,unit}，percent 为画布百分比，px 为画布原始像素。', {
-    ...target, option: z.number().int().nonnegative().optional(), canvas: z.object({ x: z.number().nonnegative(), y: z.number().nonnegative(),
+  browser_click: tool('按 snapshot 和元素编号点击。自动滚动。默认 DOM 点击，realClick:true 则移动 AI 鼠标后按下并释放，不能同时传 option。原生 select 传 option 选项编号。自定义菜单先点展开再取快照。画布可传 canvas: {x,y,unit}，percent 为画布百分比，px 为画布原始像素。', {
+    ...target, realClick:z.boolean().optional(), option: z.number().int().nonnegative().optional(), canvas: z.object({ x: z.number().nonnegative(), y: z.number().nonnegative(),
       unit: z.enum(['percent', 'px']).default('percent') }).optional()
   }),
   mouse_move: tool('移动并悬停，按住时连续拖动。' + coords, { ...point,record:z.boolean().optional(), durationMs: durationMs.default(200) }),
@@ -362,6 +362,7 @@ export function parseTool(name:string, input:unknown): Record<string,any> {
       .filter(x=>x!==undefined).length>1) throw new InvalidInput([],[],['region'])
   }
   if ((name==='browser_open'||name==='browser_switch') && (o?.diff||o?.wait==='changed'))throw new InvalidInput([],[],['observe'])
+  if(name==='browser_click'&&a.realClick&&a.option!==undefined)throw new InvalidInput([],[],['option'])
   if (name==='browser_open') {
     if (!a.path && !a.url) throw new InvalidInput(['path'])
     if (a.path && a.url && a.path!==a.url) throw new InvalidInput([],[],['url'])
@@ -380,7 +381,12 @@ export function parseTool(name:string, input:unknown): Record<string,any> {
   if(a.imageId && a.unit==='percent')throw new InvalidInput([],[],['unit'])
   return a
 }
+export class SkillRequired extends Error {}
+export class MemoryRequired extends Error {}
+
 export function failure(error:unknown) {
+  if(error instanceof SkillRequired)return {code:'SKILL_REQUIRED',error:error.message}
+  if(error instanceof MemoryRequired)return {code:'MEMORY_REQUIRED',error:error.message}
   if(error instanceof Error&&error.message==='WORKFLOW_BUSY')return {code:'WORKFLOW_BUSY',error:'工作流正在控制此页',suggestion:'workflow_status'}
   if(error instanceof Error&&error.message==='版本冲突，请刷新后再试')return {code:'REVISION_CONFLICT',error:error.message,suggestion:'重读最新版本后合并修改'}
   if (error instanceof Error && /^(INVALID_ARGUMENT|UNSUPPORTED|STALE_SCENE|STALE_CAMERA|OCCLUDED|DIRECT_UNAVAILABLE|BUDGET_EXCEEDED|AMBIGUOUS_TARGET|EXTENSION_DISABLED|CONFLICT|UNIT_UNKNOWN)$/.test(error.message))

@@ -12,6 +12,7 @@ import { panels } from './extensions'
 import { activePanels,videoPages } from './store'
 import AiView from './components/side/AiView.vue'
 import HistoryView from './components/side/HistoryView.vue'
+import DeveloperView from './components/side/DeveloperView.vue'
 import SettingsView from './components/side/SettingsView.vue'
 import { computed } from 'vue'
 const videoPage=computed(()=>videoPages.value.find(p=>p.id===store.view))
@@ -95,6 +96,7 @@ function endDrag(): void {
         <component v-else-if="panel" :is="panels[panel.id]" />
         <ExtensionsView v-else-if="store.view === 'extensions'" />
         <AiView v-else-if="store.view === 'ai'" />
+        <DeveloperView v-else-if="store.view === 'developer' && store.settings?.developerMode" />
         <SettingsView v-else />
       </aside>
     </template>

@@ -248,13 +248,39 @@ const missing = computed(() => !store.transcribe.models.some((m) => m.ready && !
 const warning = '缺少必要组件，请在设置下载'
 const selected = computed(() => bundled.value.find((ext) => ext.id === extensionSettings.value))
 const writing = ref<boolean>()
+const review = ref<boolean>()
+const firstReview = ref(true)
+const interval = ref(200)
+function changeInterval(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (Number.isSafeInteger(input.valueAsNumber) && input.valueAsNumber > 0)
+    void setReview(extensionSettings.value === 'skill' ? 'skill' : 'memory', true, input.valueAsNumber)
+  else toast('error', '调用间隔必须是正整数')
+  input.value = String(interval.value)
+}
 const saving = ref(false)
-async function writingPreference(id: ExtensionId, value?: boolean) {
+async function setReview(id: ExtensionId, value?: boolean, count = interval.value, first = firstReview.value) {
   if (id !== 'memory' && id !== 'skill') return
   saving.value = true
   try {
-    const result = await window.api.invoke('extensions.writing', id, value)
-    if (extensionSettings.value === id) writing.value = result
+    const policy = await window.api.invoke(id === 'skill' ? 'extensions.skillPolicy' : 'extensions.memoryPolicy',
+      value === undefined ? undefined : { required: value, interval: count, first })
+    if (extensionSettings.value === id) {
+      firstReview.value = policy.first
+      review.value = policy.required
+      interval.value = policy.interval
+    }
+  } catch (err) {
+    toast('error', errorMessage(err))
+  } finally {
+    saving.value = false
+  }
+}
+async function writingPreference(value?: boolean) {
+  saving.value = true
+  try {
+    const result = await window.api.invoke('extensions.writing', 'skill', value)
+    if (extensionSettings.value === 'skill') writing.value = result
   } catch (err) {
     toast('error', errorMessage(err))
   } finally {
@@ -265,7 +291,9 @@ watch(
   extensionSettings,
   (id) => {
     writing.value = undefined
-    if (id) void writingPreference(id)
+    review.value = undefined
+    if (id === 'skill') void writingPreference()
+    if (id) void setReview(id)
   },
   { immediate: true },
 )
@@ -326,18 +354,36 @@ async function toggle(id: ExtensionId) {
             : '关闭时仍可下载模型和调整下载参数。'
         }}
       </p>
-      <div v-if="selected.id === 'memory' || selected.id === 'skill'" class="line preference">
-        <strong>允许 AI 新建和更新{{ selected.id === 'memory' ? '记忆' : '技能' }}</strong>
-        <button
-          role="switch"
-          aria-label="允许 AI 写入"
-          :aria-checked="!!writing"
-          :disabled="saving || writing === undefined"
-          @click="writingPreference(selected.id, !writing)"
-        >
+      <div v-if="selected.id === 'skill'" class="line preference">
+        <strong>允许 AI 新建和更新技能</strong>
+        <button role="switch" aria-label="允许 AI 写入技能" :aria-checked="!!writing"
+          :disabled="saving || writing === undefined" @click="writingPreference(!writing)">
           <span></span>
         </button>
       </div>
+      <div v-if="selected.id === 'memory' || selected.id === 'skill'" class="line preference">
+        <strong>{{ selected.id === 'memory' ? '强制 AI 读取和更新记忆' : '强制 AI 查阅技能' }}</strong>
+        <button role="switch" :aria-label="selected.id === 'memory' ? '强制 AI 读取和更新记忆' : '强制 AI 查阅技能'"
+          :aria-checked="!!review" :disabled="saving || review === undefined" @click="setReview(selected.id, !review)">
+          <span></span>
+        </button>
+      </div>
+      <template v-if="(selected.id === 'memory' || selected.id === 'skill') && review">
+        <div class="line">
+          <strong>首次强制</strong>
+          <button role="switch" aria-label="首次强制" :aria-checked="firstReview" :disabled="saving"
+            @click="setReview(selected.id, true, interval, !firstReview)"><span></span></button>
+        </div>
+        <p v-if="firstReview">每次开启 AI 服务时，立即要求{{ selected.id === 'skill' ? '查阅技能' : '读取和更新记忆' }}。</p>
+        <label class="line cadence">
+          <strong>工具调用间隔</strong>
+          <input type="number" min="1" step="1" :value="interval" :disabled="saving"
+            @change="changeInterval" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()" />
+          次
+        </label>
+        <p v-if="selected.id === 'skill'">推荐 500 次。搜索或读取技能后重新计数，不要求执行。建议按需新增、更新或调用技能。自动化和快速响应的内部步骤不计入。</p>
+        <p v-else>推荐 200 次。读取和写入分别计数，主动读取、新建或更新会重置对应计数。到期后须补齐才能继续。自动化和快速响应的内部步骤不计入。</p>
+      </template>
     </div>
     <div v-if="selected.id === 'classic' && classic" class="intro">
       <div class="line">
@@ -700,6 +746,7 @@ article + article,
 .preference {
   border-top: 1px solid var(--border);
 }
+.cadence input { width: 88px; flex: none; }
 .logo {
   width: 18px;
   text-align: center;

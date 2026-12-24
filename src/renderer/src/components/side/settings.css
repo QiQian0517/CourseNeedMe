@@ -214,11 +214,4 @@ label.row {
   transform: translateX(16px);
 }
 
-.about img { display: block; margin: 0 auto 6px; }
-
-.about {
-  margin: 10px 0 0;
-  color: var(--text-3);
-  font-size: 12px;
-  text-align: center;
-}
+.about { margin-top: 10px; }

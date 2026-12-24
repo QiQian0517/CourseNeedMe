@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
+import AppFooter from './AppFooter.vue'
 import { webAddress } from '@shared/address'
 
 function submitSearch(event: SubmitEvent): void {
@@ -71,10 +72,7 @@ const date = computed(() => now.value.toLocaleDateString('zh-CN', { month: 'long
       </a>
     </section>
 
-    <p class="tip">
-      <i class="fa-solid fa-photo-film"></i>
-      浏览包含视频的网页时，右侧边栏会自动列出可以下载的视频。
-    </p>
+    <AppFooter class="start-footer" />
   </main>
 </template>
 
@@ -232,15 +230,8 @@ body {
   font-size: 13px;
 }
 
-.tip {
-  margin: auto 0 0;
+.start-footer {
+  margin-top: auto;
   padding-top: 40px;
-  color: var(--text-2);
-  font-size: 13px;
-}
-
-.tip i {
-  margin-right: 8px;
-  color: var(--accent);
 }
 </style>

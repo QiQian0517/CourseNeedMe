@@ -7,7 +7,7 @@ export interface Rect {
   height: number
 }
 
-export type SidebarView = import('./extensions').PanelId | 'extensions' | 'history' | 'ai' | 'settings'
+export type SidebarView = import('./extensions').PanelId | 'developer' | 'extensions' | 'history' | 'ai' | 'settings'
 
 /* ---------------------------------- 标签页 ---------------------------------- */
 
@@ -247,6 +247,12 @@ export interface Settings {
   /** 有 ffmpeg 时把 TS 封装的 HLS 转封装为 MP4 */
   remuxToMp4: boolean
   searchEngine: SearchEngine
+  developerMode: boolean
+  pointerTrail: 0 | 5 | 10 | 20
+  autoApproveAsk: boolean
+  aiViewportMode: import('./viewport').AiViewportMode
+  aiResolution: string
+  aiAspectRatio: string
   passwordManagerEnabled: boolean
   sidebarOpen: boolean
   sidebarWidth: number
@@ -342,6 +348,8 @@ export interface InvokeApi {
   'downloads.showInFolder': { args: [id: number]; result: void }
   'classic.open': { args: []; result: void }
   'classic.site': { args: [origin: string, allow: boolean]; result: Settings }
+  'extensions.skillPolicy': { args:[change?:{required:boolean;interval:number;first?:boolean}]; result:{required:boolean;interval:number;first:boolean} }
+  'extensions.memoryPolicy': { args:[change?:{required:boolean;interval:number;first?:boolean}]; result:{required:boolean;interval:number;first:boolean} }
   'extensions.writing': { args:[id:'memory'|'skill',allow?:boolean]; result:boolean }
   'plugins.state': {args: []; result: import('./plugins').PluginState}
   'plugins.refresh': {args: []; result: import('./plugins').PluginState}

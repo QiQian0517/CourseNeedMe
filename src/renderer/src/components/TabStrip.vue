@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import type { TabInfo } from '@shared/types'
 import { store } from '../store'
 
@@ -33,9 +33,26 @@ function dropTab(event: DragEvent, id: number): void {
   endDrag()
 }
 
+const list = ref<HTMLElement>()
+function revealActive(): void {
+  if (dragging.value !== null) return
+  list.value?.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+watch(() => store.tabs.activeTabId, revealActive, { flush: 'post' })
+const resize = new ResizeObserver(revealActive)
+onMounted(() => { if (list.value) resize.observe(list.value) })
+onUnmounted(() => resize.disconnect())
+
+function scrollTabs(event: WheelEvent): void {
+  const el = list.value
+  if (!el || event.ctrlKey || event.shiftKey || event.deltaX || el.scrollWidth <= el.clientWidth) return
+  event.preventDefault()
+  el.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : 1)
+}
+
 function revealTab(event: TransitionEvent): void {
   const tab = event.currentTarget as HTMLElement
-  if (event.propertyName === 'flex-basis' && tab.offsetWidth === 240 && dragging.value === null) {
+  if (event.propertyName === 'flex-basis' && tab.matches(':hover') && dragging.value === null) {
     tab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
   }
 }
@@ -57,37 +74,39 @@ function onStripDoubleClick(event: MouseEvent): void {
 
 <template>
   <div class="tab-strip" :class="{ dragging: dragging !== null }" @dblclick="onStripDoubleClick">
-    <div
-      v-for="tab in store.tabs.tabs"
-      :key="tab.id"
-      :data-tab-id="tab.id"
-      :data-ai-history="tab.historyPage === 'ai'"
-      class="tab"
-      :class="{ active: tab.id === store.tabs.activeTabId, incognito: tab.incognito }"
-      :title="tooltip(tab)"
-      draggable="true"
-      :data-moving="dragging === tab.id"
-      :data-target="destination === tab.id && dragging !== tab.id"
-      @dragstart="startDrag($event, tab.id)"
-      @dragover="dragOver($event, tab.id)"
-      @drop="dropTab($event, tab.id)"
-      @dragend="endDrag"
-      @transitionend.self="revealTab"
-      @click="api.send('tabs.activate', tab.id)"
-      @auxclick.middle.prevent="api.send('tabs.close', tab.id)"
-    >
-      <span class="tab-icon">
-        <i v-if="tab.historyPage" class="fa-solid fa-clock-rotate-left"></i>
-        <i v-else-if="tab.incognito" class="fa-solid fa-user-secret"></i>
-        <i v-else-if="tab.isLoading" class="fa-solid fa-spinner spin"></i>
-        <img v-else-if="tab.isHome" src="/CourseNeedMe.svg" alt="" />
-        <img v-else-if="tab.favicon && !brokenFavicons.has(tab.favicon)" :src="tab.favicon" alt="" @error="onFaviconError(tab)" />
-        <i v-else class="fa-solid fa-globe"></i>
-      </span>
-      <span class="tab-title">{{ tab.isHome ? '新建标签页' : tab.title || tab.url || '未命名' }}</span>
-      <button class="tab-close" draggable="true" @dragstart.stop.prevent title="关闭标签页 (Ctrl+W)" @click.stop="api.send('tabs.close', tab.id)">
-        <i class="fa-solid fa-xmark"></i>
-      </button>
+    <div ref="list" class="tab-list" :style="{ '--count': store.tabs.tabs.length }" @wheel="scrollTabs">
+      <div
+        v-for="tab in store.tabs.tabs"
+        :key="tab.id"
+        :data-tab-id="tab.id"
+        :data-ai-history="tab.historyPage === 'ai'"
+        class="tab"
+        :class="{ active: tab.id === store.tabs.activeTabId, incognito: tab.incognito }"
+        :title="tooltip(tab)"
+        draggable="true"
+        :data-moving="dragging === tab.id"
+        :data-target="destination === tab.id && dragging !== tab.id"
+        @dragstart="startDrag($event, tab.id)"
+        @dragover="dragOver($event, tab.id)"
+        @drop="dropTab($event, tab.id)"
+        @dragend="endDrag"
+        @transitionend.self="revealTab"
+        @click="api.send('tabs.activate', tab.id)"
+        @auxclick.middle.prevent="api.send('tabs.close', tab.id)"
+      >
+        <span class="tab-icon">
+          <i v-if="tab.historyPage" class="fa-solid fa-clock-rotate-left"></i>
+          <i v-else-if="tab.incognito" class="fa-solid fa-user-secret"></i>
+          <i v-else-if="tab.isLoading" class="fa-solid fa-spinner spin"></i>
+          <img v-else-if="tab.isHome" src="/CourseNeedMe.svg" alt="" />
+          <img v-else-if="tab.favicon && !brokenFavicons.has(tab.favicon)" :src="tab.favicon" alt="" @error="onFaviconError(tab)" />
+          <i v-else class="fa-solid fa-globe"></i>
+        </span>
+        <span class="tab-title">{{ tab.isHome ? '新建标签页' : tab.title || tab.url || '未命名' }}</span>
+        <button class="tab-close" draggable="true" @dragstart.stop.prevent title="关闭标签页 (Ctrl+W)" @click.stop="api.send('tabs.close', tab.id)">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
     </div>
 
     <button class="icon-btn new-tab" title="新建普通标签页 (Ctrl+T)" @click="api.send('tabs.create')">
@@ -111,11 +130,26 @@ function onStripDoubleClick(event: MouseEvent): void {
   background: var(--chrome-bg);
   border-bottom: 1px solid var(--chrome-border);
   color: var(--chrome-fg);
+  min-width: 0;
+  overflow: clip;
+}
+
+.tab-list {
+  --tab-width: 240px;
+  --gap: 2px;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  gap: var(--gap);
+  /* Follow the last tab until the strip fills, then keep both actions in view. */
+  max-width: calc(var(--count) * (var(--tab-width) + var(--gap)) - var(--gap));
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 
-.tab-strip::-webkit-scrollbar {
+.tab-list::-webkit-scrollbar {
   display: none;
 }
 
@@ -125,7 +159,7 @@ function onStripDoubleClick(event: MouseEvent): void {
   flex: 1 0 54px;
   container-type: inline-size;
   min-width: 54px;
-  max-width: 240px;
+  max-width: min(var(--tab-width), 100%);
   height: 100%;
   padding: 0 4px;
   border-radius: 9px 9px 0 0;
@@ -136,7 +170,7 @@ function onStripDoubleClick(event: MouseEvent): void {
 
 .tab-strip:not(.dragging) .tab:hover,
 .tab[data-moving="true"] {
-  flex: 0 0 240px;
+  flex: 0 0 var(--tab-width);
   background: var(--hover);
 }
 

@@ -1,3 +1,4 @@
+import { aiViewportModes, aspectRatios, resolutions } from '../shared/viewport'
 import { extensions, extensionPanels, enabled, type ExtensionId } from '../shared/extensions'
 import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,6 +13,12 @@ export const DEFAULT_SETTINGS: Settings = {
   ffmpegPath: '',
   remuxToMp4: true,
   searchEngine: 'bing',
+  developerMode: false,
+  pointerTrail: 0,
+  autoApproveAsk: false,
+  aiViewportMode: 'fixed',
+  aiResolution: '1920×1080',
+  aiAspectRatio: '16:9',
   passwordManagerEnabled: false,
   sidebarOpen: true,
   sidebarWidth: 400,
@@ -27,8 +34,11 @@ const NUMERIC_RANGE: Partial<Record<keyof Settings, [number, number]>> = {
 }
 
 const ENUM_VALUES: Partial<Record<keyof Settings, readonly string[]>> = {
+  aiViewportMode: aiViewportModes,
+  aiResolution: resolutions,
+  aiAspectRatio: aspectRatios,
   searchEngine: ['bing', 'baidu', 'google', 'duckduckgo'],
-  activeView: [...extensionPanels.map(p => p.id), 'extensions', 'history', 'ai', 'settings']
+  activeView: [...extensionPanels.map(p => p.id), 'extensions', 'history', 'ai', 'settings', 'developer']
 }
 
 export class SettingsStore {
@@ -73,6 +83,7 @@ export class SettingsStore {
         continue
       }
       if (typeof value !== typeof fallback) continue
+      if (key === 'pointerTrail' && ![0,5,10,20].includes(value as number)) continue
       const range = NUMERIC_RANGE[key]
       if (range) {
         const n = Math.round(Number(value))
@@ -82,13 +93,14 @@ export class SettingsStore {
       }
       const allowed = ENUM_VALUES[key]
       if (allowed) {
-        if (!allowed.includes(String(value))) continue
+        if (typeof value !== 'string' || !allowed.includes(value)) continue
         result[key] = value as never
         continue
       }
       if (key === 'downloadDir' && !isAbsolute(String(value))) continue
       result[key] = value as never
     }
+    if (!result.developerMode && result.activeView === 'developer') result.activeView = 'settings'
     if (extensionPanels.some(p => p.id === result.activeView && !enabled(result, p.owner))) result.activeView = 'extensions'
     return result
   }

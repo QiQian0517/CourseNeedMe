@@ -24,7 +24,8 @@ require('./learning-harness.cjs')(async({ui,assert,raw,wait,view,shell,dir})=>{
     assert.equal((await raw('extension_'+id,{})).enabled,false)
     if(id==='memory'||id==='skill'){
       await click('.preference button')
-      assert.equal(await ui('extensions.writing',id),false)
+      if(id==='memory')assert.deepEqual(await ui('extensions.memoryPolicy'),{first:false,required:false,interval:200})
+      else assert.equal(await ui('extensions.writing',id),false)
       assert.equal((await raw('extension_'+id,{})).enabled,false)
     }
     if(id==='video'){

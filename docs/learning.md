@@ -1,5 +1,16 @@
 # 长期记忆、工作流（SKILL）和快速响应 · 使用说明
 
+## 任务开始和定期查阅
+
+开启 AI 服务后先查 `app_status`。长期记忆和工作流（SKILL）各有独立的「首次强制」开关，默认开启。两项同时到期时，可以按任意顺序完成下列操作。
+
+- `memoryPolicy.readRemaining` 为 0 时，用 `memory` 的 `find` 或 `get` 查阅记忆。
+- `memoryPolicy.writeRemaining` 为 0 时，用 `memory` 的 `save` 新建或更新。先查重，仅记录已验证的事实、偏好或经验，避免隐私和临时凭据。没有合适内容时可在拓展设置中关闭强制要求。
+- `skillPolicy.readRemaining` 为 0 时，用 `skill` 的 `find` 或 `get` 查阅技能。空结果也算完成。按需调用、新增或更新技能。
+
+默认每 200 步检查记忆读取和写入，每 500 步检查技能查阅。主动完成一项只重置对应计数。自动化和快速响应的内部步骤不计入。收到 `MEMORY_REQUIRED` 或 `SKILL_REQUIRED` 后，按提示补齐再重试。开启长期记忆即可写入，关闭强制检查仍可主动读写。
+
+
 ## 模型如何选择工具
 
 首次接入读取本机服务根地址的 instructions。HTTP 客户端用 GET /api/v1/tools?groups=1 先查分组，再用 ?group=fast 查快速响应工具，用 ?group=learn 查经验。GET /api/v1/tools/工具名 返回完整参数。原有完整目录和 ?compact=1 仍可用。

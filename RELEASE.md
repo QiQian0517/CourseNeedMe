@@ -1,18 +1,20 @@
-## CourseNeedMe v2.7.0
+## CourseNeedMe v2.8.0
 
-### 插件库、独立安装与热插拔
+[对比 v2.7.0](https://github.com/QiQian0517/CourseNeedMe/compare/v2.7.0...v2.8.0) · [接入与计数规则](https://github.com/QiQian0517/CourseNeedMe/blob/v2.8.0/docs/learning.md)
 
-[对比 v2.6.0](https://github.com/QiQian0517/CourseNeedMe/compare/v2.6.0...v2.7.0) · [插件开发与发布协议](https://github.com/QiQian0517/CourseNeedMe/blob/v2.7.0/plugins/README.md)
+### 升级后首次连接
 
-**升级提示**　旧版网页兼容已从安装包移出。需要播放 Flash 或本地 SWF 时，在「拓展 → 搜索」下载旧版网页兼容，再到「已下载」手动开启。以前的站点设置会保留。
+AI 服务启动时默认要求查阅和更新长期记忆、查阅 SKILL。已有自动化脚本请先调用 `app_status`，按剩余步数完成到期项目，再执行原任务。可在对应拓展设置中分别关闭首次强制或调整间隔。
 
-- **三个入口**。「已下载」管理本机插件，「搜索」浏览官方或自建插件库，「导入」接收 GitHub 链接、插件库地址及本机目录。视频理解、图形与空间理解、长期记忆、工作流和快速响应仍为原生拓展，可关闭但不能单独删除。
-- **热插拔**。复制插件文件夹后自动识别。普通网页脚本和样式在声明的网站范围内运行，关闭脚本可能刷新相关网页。删除会将整个插件文件夹移至回收站。
-- **公开插件库**。支持自建索引和聚合其他仓库，按名称、作者、关键词或简介搜索。后台刷新目录，保留缓存，网络慢时仍可切页。下载显示进度并可取消。
-- **版本和依赖**。使用三段数字版本和固定下载链接。支持选择历史版本、校验清单和文件、递归下载依赖。相同依赖只下载一次，每个 ID 同时安装一个版本。遇到依赖冲突或循环时停止安装。
-- **来源与权限**。同名不同 ID 的插件可以共存。不同来源的相同 ID 不会互相覆盖。下载和导入默认不授权运行，依赖也要手动开启。插件可读写获准网站的内容，请审查代码和访问范围。
+### 本次更新
 
-[学习与记忆使用说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.7.0/docs/learning.md) · [硬件加速说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.7.0/docs/asr-hardware.md)
+- **长期记忆**　开启拓展即可写入。读取和写入各自每 200 步检查一次，主动完成后独立重计。工作流内部步骤不计入。
+- **工作流（SKILL）**　默认每 500 步查阅一次。无匹配结果也能继续，不要求执行。两项检查同时到期时，读写和查阅可以任意排序。
+- **鼠标与链接**　`browser_click` 和 `browser_open` 可传 `realClick: true`，让鼠标移动到目标后按下、松开。链接按网页自身逻辑打开。默认模式保留原行为，并为匹配链接显示点击动画。
+- **显示设置**　AI 新建页面默认使用 2560 × 1440，可改为固定比例、其他分辨率或跟随窗口。
+- **界面修复**　打开大量标签并选中最右侧时，仍能使用新建和无痕按钮。开始页与设置页统一显示版本号和 GitHub 入口。
+
+[学习与记忆使用说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.8.0/docs/learning.md) · [硬件加速说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.8.0/docs/asr-hardware.md)
 
 ### 授权与隐私
 
@@ -24,12 +26,12 @@ AI 服务默认关闭，仅监听本机回环地址。开启后，获得令牌�
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.7.0/CourseNeedMe-2.7.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.7.0/CourseNeedMe-2.7.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.7.0/CourseNeedMe-2.7.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.7.0/CourseNeedMe-2.7.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/CourseNeedMe-2.8.0-win-x64.exe) | 运行安装程序 |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/CourseNeedMe-2.8.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/CourseNeedMe-2.8.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/CourseNeedMe-2.8.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.7.0/SHA256SUMS.txt) · [macOS 首次启动说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.7.0/docs/mac-security.md)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.8.0/SHA256SUMS.txt) · [macOS 首次启动说明](https://github.com/QiQian0517/CourseNeedMe/blob/v2.8.0/docs/mac-security.md)
 
 ### 第一次转写
 
