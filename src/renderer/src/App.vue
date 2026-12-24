@@ -30,6 +30,7 @@ onMounted(() => {
   void window.api.invoke('app.checkUpdate').then(tag => { update.value = tag }).catch(() => {})
 })
 
+function windowUpdate() { void window.api.invoke('app.installUpdate') }
 function openRelease(): void {
   if (!update.value) return
   void window.api.invoke('shell.openExternal', 'https://github.com/QiQian0517/CourseNeedMe/releases/tag/' + update.value).catch(() => {})
@@ -67,7 +68,8 @@ function endDrag(): void {
       <div class="update-slot">
         <div v-if="update" class="update" role="status">
           CourseNeedMe {{ update }} 已发布
-          <button class="text-btn" @click="openRelease">查看更新并下载</button>
+          <button class="text-btn" @click="windowUpdate">一键更新</button>
+          <button class="text-btn" @click="openRelease">在 GitHub 查看</button>
           <button class="icon-btn" title="关闭更新提示" @click="update = null"><i class="fa-solid fa-xmark"></i></button>
         </div>
       </div>

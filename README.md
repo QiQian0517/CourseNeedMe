@@ -2,7 +2,7 @@
 
 CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面浏览器。连接 Codex 等本机 AI 工具后，你可以让它浏览网页、对比资料、操作表单或阅读课程视频。浏览器还支持视频下载和本地语音转写。
 
-[下载 v2.9.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.9.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
+[下载 v2.10.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.10.0) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/QiQian0517/CourseNeedMe/issues)
 
 ## v2 · 让 AI 帮你读网页、看课程、操作浏览器
 
@@ -10,7 +10,7 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 - **看课程**　让 AI 先检索字幕或本地转写，定位相关时间段，再用拼图预览和单帧截图核对课件。可以只转写指定片段。
 - **随时接管**　在右侧手动开启服务，通过本机 HTTP 或 MCP 接入 AI。左侧显示 AI 的操作过程，点击或滚动即可接管。无痕页不向 AI 开放，敏感功能需[单独授权](#ai-control)。
 
-**[v2.9.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.9.0) · 登录页授权与插件能力扩展**　登录和密码页面可单独授权，询问模式按页面一次性放行；AI权限管理统一覆盖内置与插件权限。插件可声明权限、提示词和内置记忆 / SKILL 整合包，详情页可重置原版。修复内嵌框架坐标点击、登录表单输入与弹窗截图等问题。[插件协议](plugins/README.md)。
+**[v2.10.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.10.0) · 一键更新与 Windows 免安装版**　在更新提示或设置中选择「一键更新」，自动下载并校验对应安装包。升级保留原有记忆、插件、模型和配置。
 
 **[v2.6.0](https://github.com/QiQian0517/CourseNeedMe/releases/tag/v2.6.0) · 三个独立拓展**　用长期记忆保存经验，用工作流（SKILL）复用步骤，用快速响应捕捉短暂事件。三者可以分别开启和授权。视频、下载和转写合并为一个侧栏入口，硬件加速运行库支持单独删除。
 
@@ -30,14 +30,17 @@ CourseNeedMe 是一款可以交给 AI 操作、也能随时由你接管的桌面
 
 | 系统 | 直接下载 | 使用方法 |
 | --- | --- | --- |
-| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/CourseNeedMe-2.9.0-win-x64.exe) | 运行安装程序 |
-| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/CourseNeedMe-2.9.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
-| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/CourseNeedMe-2.9.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
-| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/CourseNeedMe-2.9.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| Windows x64 | [下载 .exe](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.10.0/CourseNeedMe-2.10.0-win-x64.exe) | 运行安装程序 |
+| Windows x64 免安装 | [下载 .zip](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.10.0/CourseNeedMe-2.10.0-win-x64.zip) | 完整解压到可写目录，运行 CourseNeedMe.exe |
+| Linux x64 | [下载 .AppImage](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.10.0/CourseNeedMe-2.10.0-linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS Apple 芯片（arm64） | [下载 arm64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.10.0/CourseNeedMe-2.10.0-mac-arm64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+| macOS Intel（x64） | [下载 x64 .dmg](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.10.0/CourseNeedMe-2.10.0-mac-x64.dmg) | 打开磁盘映像，将应用拖入「应用程序」 |
+
+从 v2.9.0 或更早版本升级时，请先手动下载一次。之后可在应用内一键更新。请先保存工作，更新会退出并重启。Windows ZIP 版和安装版共用当前用户的应用数据，免安装不代表数据随身携带。请保留独立程序目录，避免放入其他文件。macOS 请先拖入应用程序目录，Linux 请从可写位置运行 AppImage。
 
 **Mac 首次打开被拦截？** 查看 [Mac 安全验证指南（中英文图解）](docs/mac-security.md)，核对安装包并找到「仍要打开」（Open Anyway）。
 
-[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.9.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.9.0.zip)
+[查看 SHA-256 校验值](https://github.com/QiQian0517/CourseNeedMe/releases/download/v2.10.0/SHA256SUMS.txt) · [下载源码 ZIP](https://github.com/QiQian0517/CourseNeedMe/archive/refs/tags/v2.10.0.zip)
 
 当前版本没有商业代码签名或 Apple 公证，操作系统可能提示未知发布者或阻止运行。请核对发布页的 SHA-256。请只处理你有权下载或转写的内容。
 

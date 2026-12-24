@@ -14,6 +14,8 @@ const ENGINES: ReadonlyArray<{ id: SearchEngine; label: string }> = [
   { id: 'duckduckgo', label: 'DuckDuckGo' }
 ]
 
+function installUpdate() { void window.api.invoke('app.installUpdate') }
+function viewRelease() { void window.api.invoke('shell.openExternal', 'https://github.com/QiQian0517/CourseNeedMe/releases/latest') }
 function setEngine(event: Event): void {
   void updateSettings({ searchEngine: (event.target as HTMLSelectElement).value as SearchEngine })
 }
@@ -85,6 +87,14 @@ function setEngine(event: Event): void {
         <p><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> 实验性功能可能不稳定或存在风险。开启后可在右侧栏查看开发者选项。</p>
       </section>
 
+      <section class="group">
+        <h3>应用更新</h3>
+        <div class="row">
+          <button class="text-btn" @click="installUpdate">一键更新</button>
+          <button class="text-btn" @click="viewRelease">在 GitHub 查看</button>
+        </div>
+        <p class="tip">下载并校验后自动退出、更新和重启。请先保存工作。记忆、插件和设置将保留。</p>
+      </section>
       <AppFooter class="about" in-shell />
     </div>
   </section>

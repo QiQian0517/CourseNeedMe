@@ -56,7 +56,7 @@ jobs:
           - os: ubuntu-24.04
             target: linux
             arch: x64
-          - os: macos-26
+          - os: macos-15
             target: mac
             arch: arm64
           - os: macos-15-intel
@@ -99,6 +99,9 @@ jobs:
       - run: npm run dist -- --${{ matrix.target }} --${{ matrix.arch }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Build standalone Windows archive
+        if: runner.os == 'Windows'
+        run: python scripts/portable.py
       - name: Verify macOS app signature
         if: runner.os == 'macOS'
         run: codesign --verify --deep --strict --verbose=2 release/mac*/CourseNeedMe.app
@@ -116,6 +119,7 @@ jobs:
           if-no-files-found: error
           path: |
             release/*.exe
+            release/*.zip
             release/*.AppImage
             release/*.dmg
             release/*.tar.gz
@@ -172,7 +176,7 @@ jobs:
           cd packages
           ls -lh
           files=()
-          for suffix in win-x64.exe linux-x86_64.AppImage mac-x64.dmg mac-arm64.dmg; do
+          for suffix in win-x64.exe win-x64.zip linux-x86_64.AppImage mac-x64.dmg mac-arm64.dmg; do
             file="CourseNeedMe-${TAG#v}-$suffix"
             test -s "$file" || { echo "::error::Missing package $file"; exit 1; }
             files+=("$file")

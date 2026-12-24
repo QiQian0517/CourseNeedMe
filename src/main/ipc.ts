@@ -3,6 +3,7 @@ import { nativeMode, openNative } from './nativeBrowser'
 import { Automation } from './automation/service'
 import { Passwords } from './passwords'
 import { installDecoder } from './downloads/decoder'
+import { installUpdate } from './installUpdate'
 import { checkUpdate } from './update'
 import { app, net, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import { mkdirSync } from 'node:fs'
@@ -133,6 +134,7 @@ export async function registerIpc(deps: IpcDeps): Promise<Automation> {
       ai.accountRemoved()
     },
     'password.save': (_event, origin, username, password) => passwords.save(origin, username, password),
+    'app.installUpdate': async () => installUpdate(browser.window!),
     'app.checkUpdate': () => checkUpdate(app.getVersion(), net.fetch.bind(net)),
     'history.suggest': (_event, query) => {
       if (!browser.activeTab || browser.activeTab.incognito || typeof query !== 'string') return []

@@ -17,3 +17,29 @@ const slow = (_, { signal }) => new Promise((resolve, reject) => {
 })
 assert.equal(await checkUpdate('1.0.1', slow, 20), null)
 console.log('Update checks passed')
+
+import {packageFor,verifiedDownload} from '../src/main/updateFiles.ts'
+import {createHash} from 'node:crypto'
+import {mkdtemp,readFile,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+for(const [os,cpu,zip,suffix] of [
+  ['win32','x64',false,'win-x64.exe'],['win32','x64',true,'win-x64.zip'],
+  ['darwin','arm64',false,'mac-arm64.dmg'],['darwin','x64',false,'mac-x64.dmg'],
+  ['linux','x64',false,'linux-x86_64.AppImage']
+]) assert.equal(packageFor('v2.10.0',os,cpu,zip),'CourseNeedMe-2.10.0-'+suffix)
+assert.throws(()=>packageFor('v2.10.0','linux','arm64',false))
+assert.throws(()=>packageFor('../x','win32','x64',false))
+const dir=await mkdtemp(join(tmpdir(),'cnm-check-'))
+try {
+  const bytes=Buffer.alloc(200000,37)
+  const digest='sha256:'+createHash('sha256').update(bytes).digest('hex')
+  const out=join(dir,'package')
+  let progress=0
+  const body=new ReadableStream({start(c){c.enqueue(bytes.subarray(0,500));c.enqueue(bytes.subarray(500));c.close()}})
+  await verifiedDownload(new Response(body),out,bytes.length,digest,n=>progress=n)
+  assert.equal(progress,bytes.length)
+  assert.deepEqual(await readFile(out),bytes)
+  for(const n of [-1,0,1])await assert.rejects(verifiedDownload(new Response(bytes),out+n,bytes.length+n,'sha256:'+'0'.repeat(64),()=>{}))
+  console.log('Package selection, streamed download, truncation and integrity checks passed')
+} finally {await rm(dir,{recursive:true,force:true})}

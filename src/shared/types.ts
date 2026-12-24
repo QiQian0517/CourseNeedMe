@@ -324,6 +324,7 @@ export interface InvokeApi {
   'ai.state': { args: []; result: AiState }
   'ai.permission': { args: [key: string, mode: import('./permissions').Mode]; result: AiState }
   'ai.change': { args: [action: AiAction, id?: number, value?: number]; result: AiState }
+  'app.installUpdate': { args: []; result: void }
   'app.checkUpdate': { args: []; result: string | null }
   'history.suggest': { args: [query: string]; result: HistoryEntry[] }
   'browser.nativeMode': { args: []; result: 'webview2' | 'system' }
