@@ -250,12 +250,25 @@ export class AiMouse {
       validate()
       this.release(wc, false)
     } else if (name === 'mouse_click') {
-      for (let i = 1; i <= a.count; i++) {
-        await down(i)
-        await wait(a.holdMs)
-        validate()
-        this.release(wc, false)
-        if (i < a.count) await wait(55)
+      const hit = await safe(point)
+      if (hit?.nativeSurface) {
+        const label = side(a.button) + (a.count === 2 ? '双击' : a.holdMs >= 350 ? '长按' : '击')
+        pointer.action(label, (a.durationMs ?? a.holdMs ?? 500) + 700)
+        await pointer.show(win, bounds, { ...point, width: 0, height: 0 }, scale, false).catch(() => {})
+        for (let i = 1; i <= a.count; i++) {
+          validate()
+          await this.browser.realClick(wc, device(point), { button: a.button, count: 1, holdMs: a.holdMs })
+          validate()
+          if (i < a.count) await wait(55)
+        }
+      } else {
+        for (let i = 1; i <= a.count; i++) {
+          await down(i)
+          await wait(a.holdMs)
+          validate()
+          this.release(wc, false)
+          if (i < a.count) await wait(55)
+        }
       }
     }
     if (this.held) this.timer = setTimeout(() => this.release(), 10000)

@@ -88,6 +88,50 @@ export async function chooseFiles(layer:DialogLayer, origin:string, multiple:boo
   return checks.every(Boolean)&&valid()?paths:[]
 }
 
+/** 内置文件夹选择器：逐级浏览目录，返回所选文件夹路径；取消返回 null。 */
+export async function chooseFolder(layer:DialogLayer, origin:string, valid:()=>boolean, start:string, home=app.getPath('downloads')):Promise<string|null> {
+  let folder=start||home, offset=0, error=''
+  const shortcuts=[home,app.getPath('desktop'),app.getPath('documents'),app.getPath('home')]
+  while(valid()) {
+    const canonical=await realpath(folder).catch(()=>null)
+    if(!canonical)return null
+    const stat=await lstat(canonical).catch(()=>null)
+    if(stat?.isFile()){folder=dirname(canonical);continue}
+    if(!stat?.isDirectory())return null
+    folder=canonical
+    const entries=await readdir(folder,{withFileTypes:true}).catch(()=>[])
+    if(!valid())return null
+    const dirs=entries.filter(e=>!e.name.startsWith('.') && e.isDirectory())
+      .sort((a,b)=>a.name.localeCompare(b.name))
+    const actions:{label:string;run:()=>void}[]=[]
+    const go=(path:string)=>{folder=path;offset=0}
+    const add=(label:string,run:()=>void)=>actions.push({label,run})
+    add('✓ 选择此文件夹',()=>{})
+    add('↑ 上级目录',()=>go(dirname(folder)))
+    shortcuts.forEach((dir,i)=>add(['下载','桌面','文档','主目录'][i],()=>go(dir)))
+    if(offset>0)add('上一页',()=>{offset-=60})
+    for(const f of dirs.slice(offset,offset+60)){
+      add('📁 '+f.name,()=>go(join(folder,f.name)))
+    }
+    if(offset+60<dirs.length)add('下一页',()=>{offset+=60})
+    const answer=await layer.ask({kind:'savefolder',private:false,origin,
+      message:'选择保存文件夹 · '+folder+'\n'+(error||'输入文件夹路径后按 Enter 跳转；也可点击下方文件夹或快捷入口。'),
+      cancel:'返回',choices:actions.map(a=>a.label)})
+    if(!valid()||answer===null)return null
+    error=''
+    if(answer.startsWith('path:')){
+      const target=await typedPath(folder,answer.slice(5),false)
+      if(!valid())return null
+      if(!target){error='路径不存在或无法访问，请检查路径。';continue}
+      if(target.folder){go(target.path);continue}
+      error='请输入文件夹路径，而不是文件。';continue
+    }
+    if(answer==='0')return folder
+    actions[Number(answer)]?.run()
+  }
+  return null
+}
+
 export function interceptFiles(wc:WebContents, layer:DialogLayer, controlled:()=>boolean, allowed:()=>boolean, ask:(origin:string,valid:()=>boolean)=>Promise<boolean>|undefined) {
   let generation=0, pending=false, enabled=false
   const client=wc.debugger

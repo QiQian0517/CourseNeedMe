@@ -288,7 +288,12 @@ async function loadMedia(url: string, http: HttpService, referer: string | null)
 /* --------------------------------- 探测与排期 -------------------------------- */
 
 /** 读取播放列表，取最高画质变体对应的媒体列表用于展示元信息。 */
-export async function probeHls(url: string, http: HttpService, referer: string | null): Promise<HlsProbe> {
+export async function probeHls(
+  url: string,
+  http: HttpService,
+  referer: string | null,
+  options: { audioOnly?: boolean } = {}
+): Promise<HlsProbe> {
   const res = await http.getText(url, { referer, timeoutMs: 20000, maxBytes: MANIFEST_LIMIT })
   const parsed = parseM3u8(res.text, res.url)
   if (!parsed.isMaster) {
@@ -298,9 +303,9 @@ export async function probeHls(url: string, http: HttpService, referer: string |
 
   const variants = sortVariants(parsed.variants)
   if (!variants.length) throw new HttpError('播放列表中没有可用的清晰度', 'ERR_NO_SEGMENTS')
-  const best = variants[0]
-  const media = await loadMedia(best.url, http, referer)
-  const audioUrl = pickAudioUrl(parsed.renditions, best.audioGroup)
+  const chosen = options.audioOnly ? variants[variants.length - 1] : variants[0]
+  const media = await loadMedia(chosen.url, http, referer)
+  const audioUrl = pickAudioUrl(parsed.renditions, chosen.audioGroup)
   // 音轨列表拿不到不影响主流程，合并时再按需重试。
   const audio = audioUrl ? await loadMedia(audioUrl, http, referer).catch(() => null) : null
   return { url: res.url, master: true, variants, media, audio }

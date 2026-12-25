@@ -1,7 +1,9 @@
 import { aspectRatios, resolutions } from '../shared/viewport'
 import type { Permission } from '../shared/permissions'
+import { existsSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { interceptFiles } from './dialogFiles'
+import { setTimeout as wait } from 'node:timers/promises'
+import { chooseFolder, interceptFiles } from './dialogFiles'
 import { DialogLayer, type Question } from './dialogLayer'
 import { AiPointer } from './automation/pointer'
 import type { MouseCurve } from './automation/mouseCurve'
@@ -18,7 +20,7 @@ import {
   type Session,
   type WebContents
 } from 'electron'
-import { join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC } from '../shared/types'
 import type { EventApi, Rect, SearchEngine, SidebarView, TabInfo, TabsState, ToastLevel } from '../shared/types'
@@ -149,6 +151,7 @@ export class Browser {
   aiControlsPage?: () => boolean
   aiModifiers?: (wc: WebContents) => Electron.InputEvent['modifiers']
   private injecting?: WebContents
+  private nativeInputUntil = 0
   sendAiInput(wc: WebContents, event: Electron.MouseInputEvent | Electron.MouseWheelInputEvent | Electron.KeyboardInputEvent) {
     if (this.activeTab?.dialogs?.question?.private && wc === this.activeTab.dialogs.wc) return
     if (this.activeTab?.dialogs?.wc && wc === this.activeTab.wc && !['mouseUp','keyUp'].includes(event.type)) return
@@ -156,6 +159,34 @@ export class Browser {
       event.modifiers = [...(event.modifiers ?? []), ...(this.aiModifiers?.(wc) ?? [])]
     this.injecting = wc
     try { wc.sendInputEvent(event) } finally { this.injecting = undefined }
+  }
+  /** 对 PDF 等原生文档/插件视图，用 DevTools 输入管线按真实点击派发，绕过普通 DOM 事件注入。 */
+  async realClick(wc: WebContents, point: { x: number; y: number },
+    opts: { button?: 'left' | 'right' | 'middle'; count?: number; holdMs?: number } = {}): Promise<void> {
+    if (wc.isDestroyed()) throw Error('页面已关闭')
+    const dbg = wc.debugger
+    const owned = !dbg.isAttached()
+    const button = opts.button ?? 'left'
+    const buttons = button === 'left' ? 1 : button === 'right' ? 2 : 4
+    const count = Math.max(1, Math.floor(opts.count ?? 1))
+    const holdMs = Math.max(0, Math.floor(opts.holdMs ?? 25))
+    this.nativeInputUntil = Date.now() + 1200
+    if (owned) dbg.attach('1.3')
+    try {
+      await dbg.sendCommand('Input.dispatchMouseEvent',
+        { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0 })
+      for (let i = 1; i <= count; i++) {
+        await dbg.sendCommand('Input.dispatchMouseEvent',
+          { type: 'mousePressed', x: point.x, y: point.y, button, buttons, clickCount: i })
+        if (holdMs) await wait(holdMs)
+        await dbg.sendCommand('Input.dispatchMouseEvent',
+          { type: 'mouseReleased', x: point.x, y: point.y, button, buttons: 0, clickCount: i })
+        if (i < count) await wait(55)
+      }
+    } finally {
+      if (owned) try { if (dbg.isAttached()) dbg.detach() } catch {}
+      this.nativeInputUntil = Date.now() + 250
+    }
   }
   isAiMouse?: (wc: WebContents, event: {type: string; x: number; y: number; frameId?:number}) => boolean
   onUserInput?: () => void
@@ -1068,6 +1099,58 @@ export class Browser {
     return this.ordered().find(t=>t.wc===wc)?.dialogs?.ask(question) ?? Promise.resolve(null)
   }
 
+  /** 浏览器触发的下载先用内置保存对话框确认位置，AI 和真人都能操作，并可打开文件夹选择器。 */
+  async askDownloadSave(info: { defaultPath: string; fileName: string; dir: string; pageUrl: string }): Promise<string | null | undefined> {
+    const tabs = this.ordered().filter(t => t.dialogs && !t.incognito && !t.historyPage && !t.wc.isDestroyed())
+    const tab = tabs.find(t => t === this.activeTab) ?? tabs.find(t => t.wc.getURL() === info.pageUrl) ?? tabs[0]
+    const layer = tab?.dialogs
+    if (!tab || !layer) return undefined
+    const origin = tab.wc.mainFrame.origin || tab.wc.getURL()
+    const valid = () => !!this.ordinaryTab(tab.id) && !tab.wc.isDestroyed()
+    let path = info.defaultPath
+    while (valid()) {
+      const answer = await layer.ask({
+        kind: 'save',
+        origin,
+        message: `下载文件保存在哪里？
+
+输入完整保存路径，或点击“浏览…”选择文件夹；当前保存路径：
+${path}`,
+        initial: path,
+        accept: '保存',
+        cancel: '取消'
+      })
+      if (answer === null || !valid()) return null
+      if (!answer.startsWith('browse:')) return answer
+      const typed = answer.slice(7).trim().replace(/^"(.*)"$/, '$1')
+      const abs = typed ? (isAbsolute(typed) ? typed : join(info.dir, typed)) : ''
+      let start = info.dir
+      let name = info.fileName
+      if (abs) {
+        try {
+          const stat = statSync(abs)
+          if (stat.isDirectory()) start = abs
+          else { start = dirname(abs); name = basename(abs) || info.fileName }
+        } catch {
+          const parent = dirname(abs)
+          if (existsSync(parent)) { start = parent; name = basename(abs) || info.fileName }
+        }
+      }
+      const folder = await chooseFolder(layer, origin, valid, start)
+      if (folder) path = join(folder, name)
+    }
+    return undefined
+  }
+
+  /** 让 AI 的操作过程对用户可见：窗口最小化或不在最前时先恢复/置顶。 */
+  revealWindow(): void {
+    const win = this.win
+    if (!win || win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    if (!win.isVisible()) win.show()
+    win.moveTop()
+  }
+
   private layout(): void {
     this.layoutPage()
     const tab=this.activeTab
@@ -1114,7 +1197,7 @@ export class Browser {
 
   private installShortcuts(wc: WebContents): void {
     wc.on('before-mouse-event', (event, mouse) => {
-      if (this.injecting === wc || wc !== this.activeTab?.surface || !this.aiControlsPage?.()) return
+      if (this.injecting === wc || Date.now() < this.nativeInputUntil || wc !== this.activeTab?.surface || !this.aiControlsPage?.()) return
       if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter' || mouse.type === 'mouseLeave') {
         event.preventDefault()
       } else if (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel') {
@@ -1129,6 +1212,7 @@ export class Browser {
       if (wc === this.activeTab?.surface && this.aiControlsPage?.()) this.aiPointer.setShape(shape)
     })
     wc.ipc.on('course:user-input', (event, input) => {
+      if (Date.now() < this.nativeInputUntil) return
       if (!input || !this.isAiMouse?.(wc, {...input,frameId:event.senderFrame?.frameTreeNodeId})) this.onUserInput?.()
     })
     wc.on('before-input-event', (event, input) => {

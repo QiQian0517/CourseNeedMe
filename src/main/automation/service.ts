@@ -109,6 +109,7 @@ function publicStatus(job: TranscribeJobInfo) {
           : /音轨|解码|音频|区间/.test(error)
             ? '音频解码或定位失败'
             : '转写中断，请检查来源或本地设置'
+  const silent = status === 'done' && segmentCount === 0
   return {
     id,
     status,
@@ -119,6 +120,8 @@ function publicStatus(job: TranscribeJobInfo) {
     missing,
     segmentCount,
     retryable,
+    silent,
+    ...(silent ? { hint: '该区间已完整解码但没有检测到人声，无需重试；可换到有人声的时间段。' } : {}),
     error: reason,
     error_code: code
   }
@@ -383,7 +386,9 @@ export class Automation {
   // Only the external HTTP/MCP boundary advances these counters.
   private async externalTool(name:string,args:Record<string,any>){
     if(this.approvals.waiting ||
-       ['app_status','workflow_cancel','workflow_status','workflow_result','keyboard_up','mouse_up'].includes(name))
+       ['app_status','workflow_cancel','workflow_status','workflow_result','keyboard_up','mouse_up',
+        'page_snapshot','transcript_get','transcript_list','video_list','download_list','task_status',
+        'task_result','clip_status','record_status','record_result','session_stats'].includes(name))
       return this.record(name,args)
     const skills=this.skillStatus()
     const memory=this.memoryStatus()
@@ -716,8 +721,10 @@ export class Automation {
 
   // 页面上下文只用于绑定异步操作的目标，标签页本身无需单独授权。
   private modalContexts = new WeakMap<WebContents,PageContext>()
-  private context(id: number) {
-    const tab = this.browser.activeTab
+  private context(id: number, background = false) {
+    const tab = background
+      ? this.browser.ordinaryTab(id)
+      : (this.browser.activeTab?.id === id ? this.browser.activeTab : undefined)
     if (!tab || tab.id !== id || tab.incognito || tab.failedUrl || tab.wc.isDestroyed())
       throw Error('请选择普通网页')
     const wc = tab.wc,
@@ -1213,6 +1220,7 @@ export class Automation {
         ...this.recent
       ].slice(0, 20)
       this.publish()
+      if (!read) this.browser.revealWindow()
       if (read && this.pauseReason) return await this.operation(name, a)
       const t=this.browser.activeTab
       const layer=t?.dialogs
@@ -1689,18 +1697,20 @@ export class Automation {
       !site(this.browser.activeTab.wc.getURL())
     )
       await this.waitReady(target.id, 1250)
+    const background = target.id !== this.browser.activeTab?.id &&
+      ['transcript_list', 'transcript_get', 'transcript_retry', 'transcript_start', 'transcript_cancel', 'video_list'].includes(name)
     const layer=this.browser.ordinaryTab(target.id)?.dialogs
-    if (layer?.wc) {
+    if (!background && layer?.wc) {
       if (!/^(page_|browser_(click|click_point|type|scroll|key|screenshot|screenshot_region|wait)$|mouse_|keyboard_)/.test(name) || a.password)
         throw Error('请先处理浏览器弹窗')
       await layer.ready
       if (!layer.wc) throw Error('弹窗已关闭，请重新获取快照')
     }
-    const g = this.context(target.id)
-    this.check(g)
+    const g = this.context(target.id, background)
+    if (!background) this.check(g)
     const url = g.wc.getURL()
     const check = () => {
-      this.check(g)
+      if (!background) this.check(g)
       if (g.wc.getURL() !== url) throw Error('页面已变化')
     }
     const execute = async (op: string, args = a, prompt = true) => {
@@ -2039,19 +2049,27 @@ export class Automation {
       }
       return name==='mouse_hover'?results[0]:results
     }
-    if (name === 'video_list')
+    if (name === 'video_list') {
+      const players = (await this.players(g)).map((item) => item.player)
+      const media = registry.list(g.wc.id).map(({ id, name, kind, duration, width, height, drm }) => ({
+        id,
+        name,
+        kind,
+        duration,
+        width,
+        height,
+        drm
+      }))
       return {
-        players: (await this.players(g)).map((item) => item.player),
-        media: registry.list(g.wc.id).map(({ id, name, kind, duration, width, height, drm }) => ({
-          id,
-          name,
-          kind,
-          duration,
-          width,
-          height,
-          drm
-        }))
+        players,
+        media,
+        ...(players.length || media.length
+          ? {}
+          : {
+              hint: '当前页面还没有发现播放器或媒体。请等待网页加载完成或先点击播放，再重试 video_list；纯原生插件视图可能无法读取。'
+            })
       }
+    }
     if (name === 'page_snapshot') {
       g.frameSnapshot = undefined
       if (a.frame !== undefined) {
@@ -2076,7 +2094,12 @@ export class Automation {
       if (this.suspended) throw Error('正在截帧')
       if (name !== 'video_subtitles') return this.playerOp(g, name, a)
       const binding = (await this.players(g))[a.index]
-      if (!binding) throw Error('未找到播放器')
+      if (!binding) return {
+        tracks: [],
+        cues: [],
+        platform: false,
+        hint: '页面没有可用的字幕轨道；请使用 transcript_start 生成转写字幕，再用 transcript_get 读取。'
+      }
       const finish = await this.watching(g, { ...a, binding })
       try {
         return await this.playerOp(g, name, { ...a, binding })

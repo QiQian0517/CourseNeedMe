@@ -326,10 +326,14 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     width: m.videoWidth,
     height: m.videoHeight,
     rate: m.playbackRate,
-    protected: !!m.mediaKeys
+    protected: !!m.mediaKeys,
+    visible: visible(m),
+    readyState: m.readyState,
+    networkState: m.networkState,
+    error: m.error ? m.error.code : null
   })
   if (name === 'video_list')
-    return locked() ? [] : videos.map(description).filter((p) => visible(videos[p.index]))
+    return locked() ? [] : videos.map(description)
   if (name === 'inspect' || name === 'stamp') {
     if (locked()) throw Error('登录页已保护')
     const stamp = {width:innerWidth,height:innerHeight,x:scrollX,y:scrollY,dpr:devicePixelRatio,doc:performance.timeOrigin}
@@ -589,7 +593,9 @@ export async function pageCommand(origin: string, name: string, a: Record<string
     const link = embedded ? null : node.closest('a')
     if (link && !supportedAnchor(link)) throw Error('不支持此链接')
     if (a.preview) return { x, y, width: 0, height: 0,
-      drawingSurface: !!a.mouse && !embedded && !node.closest('button,a,[role=button],input,select,textarea,[onclick],[contenteditable=true]') }
+      drawingSurface: !!a.mouse && !embedded && !node.closest('button,a,[role=button],input,select,textarea,[onclick],[contenteditable=true]'),
+      nativeSurface: /^application\/(?:x-)?pdf\b/i.test(document.contentType || '') ||
+        (embedded && !(raw instanceof HTMLIFrameElement || raw instanceof HTMLFrameElement)) }
     throw Error('坐标点击须通过原生鼠标执行')
   }
   if (name === 'page_select' || name === 'browser_click' || name === 'browser_type' || name === 'browser_key') {

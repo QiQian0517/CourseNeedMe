@@ -116,6 +116,17 @@ export function searchTranscript(segments: TranscribeSegment[], a: Record<string
     ...new Set<string>([a.query, ...(a.queries ?? [])].filter(Boolean).map(normalize).filter(Boolean))
   ]
   const expanded = new Set(terms)
+  // 中文长问句很少和转写原文逐字一致：同时按词匹配其中的实词，短关键词仍保持精确匹配。
+  const splitter = new Intl.Segmenter('zh', { granularity: 'word' })
+  const stop = new Set('我们 这个 那个 然后 大家 什么 所以 一个 可以 就是 怎么 哪些 没有 要求 时候 需要 如果 现在 这样 还是 今天 比较 知道 你们 这些 课程 的 了 吗 呢 啊 吧 和 与 是 有 在 要'.split(' '))
+  for (const term of terms) {
+    if (!/[㐀-鿿]/.test(term) || term.length < 4) continue
+    const words = [...splitter.segment(term)]
+      .filter((t) => t.isWordLike && t.segment.length >= 2)
+      .map((t) => normalize(t.segment))
+      .filter((w) => w !== term && !stop.has(w))
+    for (const word of words.slice(0, 6)) expanded.add(word)
+  }
   if (a.topic)
     for (const group of topics) {
       if (group.some((word) => terms.some((q) => q.includes(word)))) for (const word of group) expanded.add(word)

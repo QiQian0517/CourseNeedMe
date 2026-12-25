@@ -29,23 +29,24 @@ input,button{font:inherit;border-radius:9px;border:1px solid #dcdfea;padding:8px
 footer{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}button{cursor:pointer;background:#fff;color:inherit}
 button{overflow-wrap:anywhere}button:last-child{background:#5949d8;color:white;border-color:transparent}button:hover{filter:brightness(.94)}
 :focus-visible{outline:3px solid #9587ff;outline-offset:2px}
-main.directory{width:min(690px,100%);padding:18px 22px}
-.directory h2{font-size:14px;margin:8px 0 14px}
+main.directory,main.savefolder{width:min(690px,100%);padding:18px 22px}
+main.save{width:min(600px,100%)}
+.directory h2,.savefolder h2{font-size:14px;margin:8px 0 14px}
 .pathbar{display:flex;gap:8px;margin-bottom:12px}.pathbar input{min-width:0;flex:1}.pathbar button{white-space:nowrap}
-.directory footer{gap:4px;grid-template-columns:minmax(0,1fr);margin-top:8px}
-.directory footer button{text-align:left;padding:7px 12px;background:#f5f6fd;color:#272749;border:0}
-.directory footer button:hover{background:#e4e5ff}
-.directory footer button:first-child{background:#eceaff;color:#5646c6;font-weight:600}
-.directory footer button:last-child{position:sticky;bottom:0;text-align:center;color:#fff;background:#5949d8}
+.directory footer,.savefolder footer{gap:4px;grid-template-columns:minmax(0,1fr);margin-top:8px}
+.directory footer button,.savefolder footer button{text-align:left;padding:7px 12px;background:#f5f6fd;color:#272749;border:0}
+.directory footer button:hover,.savefolder footer button:hover{background:#e4e5ff}
+.directory footer button:first-child,.savefolder footer button:first-child{background:#eceaff;color:#5646c6;font-weight:600}
+.directory footer button:last-child,.savefolder footer button:last-child{position:sticky;bottom:0;text-align:center;color:#fff;background:#5949d8}
 @media(prefers-color-scheme:dark){body{background:#181928;color:#f0efff}main{background:#25263a;border-color:#40425e}
-header,small{color:#b3aeff}input,button,.directory footer button{color:#e3e3fb;background:#34364c;border-color:#484a63}
-.directory footer button:hover{background:#494973}}
+header,small{color:#b3aeff}input,button,.directory footer button,.savefolder footer button{color:#e3e3fb;background:#34364c;border-color:#484a63}
+.directory footer button:hover,.savefolder footer button:hover{background:#494973}}
 </style><main role="dialog" aria-modal="true" aria-labelledby="msg"><header>CourseNeedMe</header><small dir="ltr"></small><h2 id="msg"></h2></main></html>`
 
 function render(q: Question) {
   const box = document.querySelector('main')!
   box.className=q.kind
-  const types:Record<string,string>={directory:'选择文件',upload:'确认上传',permission:'网站权限',file:'文件上传',alert:'网页提示',prompt:'网页输入',confirm:'网页确认',menu:'右键菜单',external:'外部应用',leave:'离开页面'}
+  const types:Record<string,string>={directory:'选择文件',upload:'确认上传',save:'保存文件',savefolder:'选择文件夹',permission:'网站权限',file:'文件上传',alert:'网页提示',prompt:'网页输入',confirm:'网页确认',menu:'右键菜单',external:'外部应用',leave:'离开页面'}
   document.querySelector('header')!.textContent='CourseNeedMe  ·  '+(types[q.kind]||'浏览器')
   document.querySelector('small')!.textContent = q.origin
   document.querySelector('h2')!.textContent = q.message
@@ -68,7 +69,7 @@ function render(q: Question) {
       return b
     }
     let open: HTMLButtonElement | undefined
-    if (q.kind==='directory') {
+    if (q.kind==='directory'||q.kind==='savefolder') {
       const bar=document.createElement('div')
       bar.className='pathbar'
       input.placeholder='输入文件名、文件路径或文件夹路径'
@@ -76,6 +77,15 @@ function render(q: Question) {
       input.spellcheck=false
       open=button('打开',()=> 'path:'+input.value)
       bar.append(input,open)
+      box.insertBefore(bar,footer)
+    } else if (q.kind==='save') {
+      const bar=document.createElement('div')
+      bar.className='pathbar'
+      input.placeholder='输入完整保存路径，或点击浏览…选择文件夹'
+      input.autocomplete='off'
+      input.spellcheck=false
+      const browse=button('浏览…',()=> 'browse:'+input.value)
+      bar.append(input,browse)
       box.insertBefore(bar,footer)
     }
     if (q.choices) {
@@ -143,7 +153,7 @@ export class DialogLayer extends EventEmitter {
     } else wc.disableDeviceEmulation()
   }
   cancelFiles() {
-    const file=(r:Request)=>['directory','file','upload'].includes(r.question.kind)
+    const file=(r:Request)=>['directory','savefolder','file','upload'].includes(r.question.kind)
     this.queue=this.queue.filter(r=>{if(!file(r))return true;r.reply(null);return false})
     if(this.current && file(this.current))this.finish(this.current,null)
   }

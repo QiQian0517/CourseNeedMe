@@ -151,7 +151,7 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
     deltaY: z.number().int().min(-10000).max(10000).default(0)
   }),
   browser_click_point: tool(
-    '原生左键单击，包含按下和松开。成功表示已发送输入，请观察页面确认效果。以当前视口左上角为原点。默认 px 为 CSS 像素，unit=percent 时 x、y 为 0–100 的百分数，50,50 为中心。文件控件打开内部选择器。支持直接点击嵌入框架（iframe）内坐标；受保护登录页仍需按 loginPages 权限放行',
+    '原生左键单击，包含按下和松开。成功表示已发送输入，请观察页面确认效果。以当前视口左上角为原点。默认 px 为 CSS 像素，unit=percent 时 x、y 为 0–100 的百分数，50,50 为中心。文件控件打开内部选择器。支持直接点击嵌入框架（iframe）内坐标；PDF 文档和插件视图会自动改用浏览器级真实点击；受保护登录页仍需按 loginPages 权限放行',
     { ...tab, imageId:z.string().max(60).optional(), x: z.number().nonnegative(), y: z.number().nonnegative(), unit: z.enum(['px', 'percent']).default('px') }
   ),
   browser_type: tool('填写指定输入框。数字框支持数值校验和回读。优先使用密码箱，显式密码需设 password=true，按 passwordInput 权限决定', {
@@ -276,7 +276,7 @@ export const tools: Record<string, ReturnType<typeof tool>> = {
       context: z.number().int().min(0).max(12).default(0),
       topic: z.boolean().default(false),
       measure: z.boolean().optional().describe('对比指定范围与本页返回正文的 o200k_base Token 数，检索时默认开启'),
-      limit: z.number().int().min(1).max(300).default(300),
+      limit: z.number().int().min(1).max(2000).default(300),
       offset,
       format: z.enum(['json', 'txt', 'srt']).default('json')
     }

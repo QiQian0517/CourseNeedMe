@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, renameSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { shell, type DownloadItem } from 'electron'
 import type {
   DownloadOptions,
@@ -102,6 +102,8 @@ export interface DownloadManagerDeps {
   currentUrl: (videoId: string) => string | null
   /** 任务因为服务器拒绝提供播放列表或分片而失败（多半是地址过期） */
   onRefused: (videoId: string, message: string) => void
+  /** 浏览器下载的内置保存位置对话框；返回 undefined 沿用默认路径，null 表示取消 */
+  chooseSaveLocation?: (info: { defaultPath: string; fileName: string; dir: string; pageUrl: string }) => Promise<string | null | undefined>
 }
 
 export class DownloadManager {
@@ -180,6 +182,69 @@ export class DownloadManager {
     job.item = item
     this.jobs.unshift(job)
     void this.runJob(job)
+    if (this.deps.chooseSaveLocation) void this.resolveSaveLocation(job, target)
+  }
+
+  /** 等内置保存对话框返回选择，再决定沿用默认路径、取消或改存到用户指定的位置。 */
+  private async resolveSaveLocation(job: Job, defaultTarget: string): Promise<void> {
+    if (!this.deps.chooseSaveLocation) return
+    let chosenRaw: string | null | undefined
+    try {
+      chosenRaw = await this.deps.chooseSaveLocation({
+        defaultPath: defaultTarget,
+        fileName: basename(defaultTarget),
+        dir: dirname(defaultTarget),
+        pageUrl: job.pageUrl
+      })
+    } catch {
+      return
+    }
+    if (this.shuttingDown) return
+    if (chosenRaw === null) {
+      if (isActive(job.status)) {
+        job.stopReason = 'cancel'
+        job.engine?.cancel()
+      } else if (job.status === 'completed') {
+        try { rmSync(defaultTarget, { force: true }) } catch { /* 文件可能已被移走 */ }
+        job.status = 'cancelled'
+        job.files = []
+        job.finishedAt = Date.now()
+        job.percent = null
+        job.received = 0
+        job.total = null
+        this.touch()
+      }
+      return
+    }
+    if (typeof chosenRaw !== 'string') return
+    const raw = chosenRaw.trim().replace(/^"(.*)"$/, '$1')
+    if (!raw) return
+    const chosen = isAbsolute(raw) ? resolve(raw) : join(dirname(defaultTarget), raw)
+    if (chosen.toLowerCase() === defaultTarget.toLowerCase()) return
+    // 下载完成后才能改名；期间用户可能暂停或取消。
+    while (job.engine && !this.shuttingDown) await new Promise((r) => setTimeout(r, 80))
+    if (job.status !== 'completed' || !existsSync(defaultTarget)) return
+    let finalPath = chosen
+    if (existsSync(finalPath)) {
+      const ext = extname(finalPath)
+      const stem = ext ? finalPath.slice(0, -ext.length) : finalPath
+      let n = 2
+      while (existsSync(`${stem} (${n})${ext}`)) n++
+      finalPath = `${stem} (${n})${ext}`
+    }
+    try {
+      mkdirSync(dirname(finalPath), { recursive: true })
+      renameSync(defaultTarget, finalPath)
+    } catch (err) {
+      job.warning = `已保存到默认位置（无法保存到所选路径：${describeError(err)}）`
+      this.touch()
+      return
+    }
+    job.dir = dirname(finalPath)
+    job.files = [finalPath]
+    job.fileName = basename(finalPath)
+    this.touch()
+    this.deps.notify('info', `已保存：${finalPath}`)
   }
 
   private createJob(init: {

@@ -205,11 +205,23 @@ function contentLength(headers: Headers): number {
 export async function mediaPlan(input: SourceInput, http: HttpService): Promise<StreamPlan> {
   const referer = input.pageUrl || null
   let plan: StreamPlan
-  if (input.kind === 'hls') {
-    // 转写只需要声音：多码率的流取码率最低的那一档，下载量最小。
-    const probe = await probeHls(input.url, http, referer)
-    const lowest = input.clipTrack !== 'video' && probe.master && probe.variants.length > 1 ? probe.variants[probe.variants.length - 1] : null
-    plan = await buildHlsPlan(input.url, http, referer, lowest?.id ?? null)
+  if (input.kind === 'hls' && input.clipTrack !== 'video') {
+    // 只要声音时只读取一次清单：多码率取最低档；有独立音轨优先用音轨，下载量最小。
+    const probe = await probeHls(input.url, http, referer, { audioOnly: true })
+    const media = probe.audio?.segments.length ? probe.audio : probe.media
+    if (media.encryption === 'unsupported')
+      throw new HttpError(media.drm ? '该视频受 DRM 保护，无法转写' : '不支持 SAMPLE-AES 加密的 HLS 流', 'ERR_DRM')
+    plan = {
+      tracks: [{
+        role: 'audio',
+        ext: media.fmp4 ? 'm4a' : 'ts',
+        init: media.init,
+        segments: media.segments
+      }],
+      duration: media.totalDuration
+    }
+  } else if (input.kind === 'hls') {
+    plan = await buildHlsPlan(input.url, http, referer, null)
   } else {
     plan = planDash(await fetchManifest(input.url, http, referer), null)
   }

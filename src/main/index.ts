@@ -1,6 +1,6 @@
 import { siteKeys, mediaPermissions } from '../shared/permissions'
 import { classicHeaders } from './classicPolicy'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, promises as fs } from 'node:fs'
 import { trackNetwork } from './automation/network'
 import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, Menu, session, type Session } from 'electron'
@@ -101,7 +101,8 @@ if (!app.requestSingleInstanceLock()) {
       notify,
       onChange: () => browser?.send('downloads', downloadManager.list()),
       currentUrl: (videoId) => registry.currentUrl(videoId),
-      onRefused: (videoId, message) => registry.markStale(videoId, message)
+      onRefused: (videoId, message) => registry.markStale(videoId, message),
+      chooseSaveLocation: (info) => browser?.askDownloadSave(info) ?? Promise.resolve(undefined)
     })
     downloads = downloadManager
 
@@ -184,6 +185,7 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     await downloadManager.sweep()
+    await sweepTemp()
     await refreshFfmpeg(settings.get().ffmpegPath)
     browser.send('ffmpeg', ffmpegInfo)
 
@@ -310,4 +312,21 @@ function installPermissionHandler(ses: Session, current: () => Browser | null): 
 function cleanUserAgent(userAgent: string): string {
   const appToken = new RegExp(`\\s*${app.getName()}/[\\d.]+`, 'i')
   return userAgent.replace(/\s*Electron\/[\d.]+/i, '').replace(appToken, '')
+}
+
+/** 清理上次异常退出遗留的录制/片段临时目录；只删除超过一小时且符合命名前缀的目录。 */
+async function sweepTemp(): Promise<void> {
+  try {
+    const root = app.getPath('temp')
+    const now = Date.now()
+    for (const name of await fs.readdir(root)) {
+      if (!/^cnm-(?:record|clip)-/.test(name)) continue
+      const target = join(root, name)
+      const stat = await fs.lstat(target).catch(() => null)
+      if (!stat || !stat.isDirectory() || stat.isSymbolicLink() || now - stat.mtimeMs < 3600_000) continue
+      await fs.rm(target, { recursive: true, force: true }).catch(() => undefined)
+    }
+  } catch {
+    /* 临时目录不可读不影响启动 */
+  }
 }
